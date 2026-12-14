@@ -1,0 +1,99 @@
+# HireFlow
+
+**HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
+
+> **Project Status:** M1 (Frontend and Backend Foundation) Complete — Workspace, Express API (`/api/health`), and React/Vite landing page implemented and verified. Database, auth, and business features are intentionally deferred to upcoming milestones.
+
+---
+
+## Problem Being Solved
+
+Modern recruitment workflows suffer from several common gaps:
+1. **Keyword-only filtering:** Traditional Applicant Tracking Systems (ATS) rely on exact keyword matches, missing qualified candidates whose experience is phrased differently, and rarely explain *why* a candidate was ranked highly.
+2. **Fragmented communication:** Candidates and recruiters juggle email threads, external chat tools, and static status portals, leading to missed interview/OA links and poor visibility.
+3. **Unreliable state transitions:** Concurrent recruiter actions on an application (e.g., two recruiters updating status simultaneously or accepting an offer while a job is closing) can cause race conditions and inconsistent audit trails.
+4. **Manual onboarding friction:** Parsing resumes into structured profiles, scheduling interviews/OAs, generating formal offer letters, and closing filled roles are often disconnected manual steps.
+
+HireFlow addresses these problems in a single cohesive platform built as a **modular monolith** with strict ₹0 operational cost constraints.
+
+---
+
+## Main Features
+
+### For Candidates
+- **Profile & Resume Extraction:** Create and manage professional profiles; upload PDF/DOCX resumes to extract structured profile data (skills, experience, education) for review and editing.
+- **Job Discovery & Application Tracking:** Browse and search open roles, apply with one click, and track real-time application progress with a full status timeline.
+- **Real-Time Communication:** Direct, persistent in-app messaging with recruiters.
+- **Interviews, OAs & Calendar:** Receive interview/Online Assessment (OA) links, in-app reminders, and calendar exports (`.ics` / Google Calendar links).
+- **Offer Letters:** View, download (PDF), and accept or decline formal offer letters.
+
+### For Recruiters
+- **Company & Job Management:** Manage recruiter/company profiles and publish, edit, or close job openings.
+- **Semantic Candidate Matching:** Search candidates and rank applicants using hybrid semantic + structured matching with **explainable evidence** (matching skills, relevant experience snippets, and score breakdown).
+- **Concurrency-Safe Pipeline:** Update application statuses with optimistic concurrency control and an immutable status history audit trail.
+- **Direct Messaging & Scheduling:** Message candidates in real time and share OA/interview links with automated reminders.
+- **Automated Offer & Closure Workflow:** Issue secure PDF offer letters; accepting an offer automatically closes the associated job opening and records the transition atomically.
+
+---
+
+## Proposed Technology Stack
+
+| Layer | Technology | Rationale |
+| :--- | :--- | :--- |
+| **Frontend** | React, TypeScript, Vite, Tailwind CSS | Fast developer experience, strict type safety, and utility-first styling. |
+| **UI Components** | shadcn/ui, Lucide Icons | Accessible, copy-pasteable components with zero runtime lock-in. |
+| **Backend** | Node.js, Express, TypeScript | Unified TypeScript stack in a clean modular monolith architecture. |
+| **Database & Vector Search** | PostgreSQL + `pgvector` (Neon Free Tier recommended) | Relational integrity + vector similarity search in one database; avoids Render Postgres 30-day free-tier expiry. |
+| **ORM** | Drizzle ORM | Lightweight, type-safe SQL-first ORM with clean migration support and low memory overhead. |
+| **Authentication** | HTTP-only Cookie Auth (proxied via Vercel `/api` rewrite) + Short-lived WS Token | Prevents XSS token theft while avoiding cross-site cookie blocking between Vercel and Render. |
+| **Real-Time** | Socket.IO | Reliable WebSocket + fallback transport for messaging and live status notifications. |
+| **AI / Matching** | Provider-agnostic Adapter (`EmbeddingProvider` / `ExtractionProvider`) | Decouples business logic from any single AI vendor; primary candidate is Gemini API Free Tier with deterministic fallback. |
+| **PDF Generation** | `pdfkit` / `pdf-lib` (lightweight Node.js) | Generates offer letters without headless browser overhead (fits Render's 512 MB RAM limit). |
+| **Testing** | Vitest, Supertest, Playwright | Unit/integration tests, API contract tests, and end-to-end browser verification. |
+
+---
+
+## Planned Deployment (₹0 Budget)
+
+- **Frontend:** [Vercel](https://vercel.com/) (Hobby Plan — free for personal/portfolio projects).
+- **Backend:** [Render](https://render.com/) (Free Web Service — 512 MB RAM, 750 hrs/month, spins down after 15 min inactivity).
+- **Database:** [Neon](https://neon.tech/) (Free Tier — persistent PostgreSQL with `pgvector`, 1 GB storage, no 30-day deletion) — *pending final approval over Render's 30-day expiring Postgres*.
+- **File Storage (Resumes / Offer PDFs):** External free object storage (e.g., Supabase Storage Free Tier) — *pending approval* (required because Render's local disk is ephemeral).
+
+---
+
+## Local Development Setup (M1)
+
+### Prerequisites
+- Node.js `>= 20.0.0` (verified on `v24.14.0`) and npm (`11.9.0`)
+
+### Environment Files
+Copy the example environment files before customizing local values:
+- Backend: [`server/.env.example`](server/.env.example) → `server/.env`
+- Frontend: [`client/.env.example`](client/.env.example) → `client/.env`
+
+### Commands (Windows PowerShell)
+> **Note:** If PowerShell blocks `npm` (`npm.ps1 cannot be loaded because running scripts is disabled`), use `npm.cmd` instead.
+
+```powershell
+# Install workspace dependencies
+npm.cmd install
+
+# Run both backend (port 5000) and frontend (port 5173) concurrently
+npm.cmd run dev
+
+# Type-check both workspaces
+npm.cmd run typecheck
+
+# Build backend and frontend for production
+npm.cmd run build
+```
+
+---
+
+## Documentation Index
+
+- [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) — Functional, non-functional requirements, user workflows, and strict ₹0 constraints.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design, database direction, auth, real-time, AI adapter architecture, and free-tier trade-offs.
+- [`docs/MILESTONES.md`](docs/MILESTONES.md) — Phased roadmap from M0 to final deployment and verification.
+- [`PROJECT_STATUS.md`](PROJECT_STATUS.md) — Current progress, decisions log, risks, and open questions.
