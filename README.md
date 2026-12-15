@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M3 (PostgreSQL Database Integration) Implemented — Drizzle ORM, `pg` driver, `drizzle.config.ts`, initial migration (`system_metadata`), and `/api/health` + `/api/health/db` endpoints added. Live Neon query/migration requires adding `DATABASE_URL` to `server/.env`.
+> **Project Status:** M4 (JWT Authentication & Role-Based Authorization) Complete — Argon2id hashing, HTTP-only JWT cookie sessions, CSRF origin protection, RBAC middleware, and connected React auth/protected routes implemented and verified. Profiles, jobs, and other business features are not yet implemented.
 
 ---
 
@@ -72,11 +72,24 @@ Copy the example environment files before customizing local values:
 - Backend: [`server/.env.example`](server/.env.example) → `server/.env`
 - Frontend: [`client/.env.example`](client/.env.example) → `client/.env`
 
-### Frontend Routes (M2)
+### Authentication & Security (M4)
+1. Generate a strong random `JWT_SECRET` (at least 32 characters) and add it to `server/.env` (see [`server/.env.example`](server/.env.example)):
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+   ```
+   *(The server intentionally refuses to start if `JWT_SECRET` is missing or weak.)*
+2. Auth endpoints (all backed by HTTP-only `hireflow_token` cookies and Argon2id password hashing):
+   - `POST /api/auth/candidate/register` & `POST /api/auth/recruiter/register`
+   - `POST /api/auth/login` & `POST /api/auth/logout`
+   - `GET /api/auth/me` (session restoration)
+   - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
+
+### Frontend Routes (M2 & M4)
 - `/` — HireFlow Landing Page (with live `/api/health` status badge)
 - `/auth` — Candidate / Recruiter Role Selection
-- `/candidate/login` & `/candidate/signup` — Candidate Authentication UI
-- `/recruiter/login` & `/recruiter/signup` — Recruiter Authentication UI
+- `/candidate/login` & `/candidate/signup` — Candidate Authentication
+- `/recruiter/login` & `/recruiter/signup` — Recruiter Authentication
+- `/candidate/dashboard` & `/recruiter/dashboard` — Role-protected dashboard shells
 - `/forgot-password` — Forgot Password UI Placeholder
 
 ### Database & Migrations (M3)
@@ -110,6 +123,9 @@ npm.cmd run dev
 
 # Type-check both workspaces
 npm.cmd run typecheck
+
+# Run backend automated tests (Vitest + Supertest)
+npm.cmd run test --workspace=server
 
 # Build backend and frontend for production
 npm.cmd run build

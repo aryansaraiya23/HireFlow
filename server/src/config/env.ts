@@ -32,12 +32,42 @@ const parseDatabaseUrl = (raw: string | undefined): string | null => {
   }
 };
 
+const INSECURE_JWT_PLACEHOLDERS = new Set([
+  'secret',
+  'jwt_secret',
+  'changeme',
+  'your-secret',
+  'your_secret_here',
+  'replace-with-strong-secret',
+]);
+
+export function validateJwtSecret(raw: string | undefined): string {
+  const secret = raw?.trim() ?? '';
+  if (!secret) {
+    throw new Error(
+      'Startup failed: JWT_SECRET is missing in server/.env. Set a strong random secret (at least 32 characters).',
+    );
+  }
+  if (secret.length < 32) {
+    throw new Error(
+      'Startup failed: JWT_SECRET is insecure (must be at least 32 characters).',
+    );
+  }
+  if (INSECURE_JWT_PLACEHOLDERS.has(secret.toLowerCase())) {
+    throw new Error(
+      'Startup failed: JWT_SECRET uses a known placeholder value. Generate a unique random secret.',
+    );
+  }
+  return secret;
+}
+
 export interface EnvConfig {
   port: number;
   nodeEnv: 'development' | 'production' | 'test';
   clientOrigin: string;
   databaseUrl: string | null;
   databaseUrlRawProvided: boolean;
+  jwtExpiresIn: string;
 }
 
 const rawNodeEnv = process.env.NODE_ENV ?? 'development';
@@ -50,4 +80,9 @@ export const env: EnvConfig = {
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
   databaseUrl: parseDatabaseUrl(process.env.DATABASE_URL),
   databaseUrlRawProvided: Boolean(process.env.DATABASE_URL?.trim()),
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN?.trim() || '1d',
 };
+
+export function getJwtSecret(): string {
+  return validateJwtSecret(process.env.JWT_SECRET);
+}

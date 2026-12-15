@@ -4,12 +4,14 @@ import {
   ArrowRight,
   Briefcase,
   Building2,
-  CheckCircle2,
   Globe,
+  Loader2,
   Mail,
   User,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { ApiClientError } from '../../lib/api';
 import {
   validateConfirmPassword,
   validateEmail,
@@ -38,6 +40,9 @@ interface SignupErrors {
 }
 
 export function SignupForm({ role }: SignupFormProps) {
+  const { registerCandidate, registerRecruiter } = useAuth();
+  const navigate = useNavigate();
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [headline, setHeadline] = useState('');
@@ -48,7 +53,8 @@ export function SignupForm({ role }: SignupFormProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState<SignupErrors>({});
-  const [submittedNotice, setSubmittedNotice] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const roleLabel = role === 'candidate' ? 'Candidate' : 'Recruiter';
 
@@ -56,11 +62,14 @@ export function SignupForm({ role }: SignupFormProps) {
     if (errors[field]) {
       setErrors((prev) => ({ ...prev, [field]: null }));
     }
+    if (serverError) {
+      setServerError(null);
+    }
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setSubmittedNotice(false);
+    setServerError(null);
 
     const nextErrors: SignupErrors = {
       fullName: validateRequired(fullName, 'Full name'),
@@ -85,33 +94,41 @@ export function SignupForm({ role }: SignupFormProps) {
     }
 
     setErrors({});
-    setSubmittedNotice(true);
+    setIsSubmitting(true);
+
+    try {
+      const payload = {
+        fullName: fullName.trim(),
+        email: email.trim(),
+        password,
+      };
+      const createdUser =
+        role === 'candidate'
+          ? await registerCandidate(payload)
+          : await registerRecruiter(payload);
+      navigate(`/${createdUser.role}/dashboard`, { replace: true });
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setServerError(err.message);
+      } else {
+        setServerError('Unable to create account right now. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const hasAnyError = Object.values(errors).some(Boolean);
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {hasAnyError && (
+    <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+      {(hasAnyError || serverError) && (
         <div
           role="alert"
           className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Please fix the highlighted fields to continue.</span>
-        </div>
-      )}
-
-      {submittedNotice && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800"
-        >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          <span>
-            {roleLabel} signup form validated (UI preview only — no account data or password was
-            stored).
-          </span>
+          <span>{serverError ?? 'Please fix the highlighted fields to continue.'}</span>
         </div>
       )}
 
@@ -257,10 +274,20 @@ export function SignupForm({ role }: SignupFormProps) {
 
       <button
         type="submit"
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:outline-none"
+        disabled={isSubmitting}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
       >
-        Create {roleLabel} Account
-        <ArrowRight className="h-4 w-4" />
+        {isSubmitting ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Creating account…
+          </>
+        ) : (
+          <>
+            Create {roleLabel} Account
+            <ArrowRight className="h-4 w-4" />
+          </>
+        )}
       </button>
 
       <p className="pt-2 text-center text-sm text-slate-600">

@@ -1,7 +1,15 @@
 import './config/dns.js';
 import { createApp } from './app.js';
-import { env } from './config/env.js';
+import { env, getJwtSecret } from './config/env.js';
 import { closeDatabase } from './db/index.js';
+
+// Fail safely at startup if JWT_SECRET is missing or insecure
+try {
+  getJwtSecret();
+} catch (err) {
+  console.error(`[HireFlow API] ${err instanceof Error ? err.message : 'Invalid JWT configuration.'}`);
+  process.exit(1);
+}
 
 const app = createApp();
 

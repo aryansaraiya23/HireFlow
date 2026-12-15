@@ -1,9 +1,18 @@
 import { useState } from 'react';
-import { BriefcaseBusiness, Menu, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { BriefcaseBusiness, LogOut, Menu, X } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    setMobileOpen(false);
+    navigate('/', { replace: true });
+  };
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
@@ -22,18 +31,39 @@ export function Navbar() {
           <a href="/#workflows" className="transition hover:text-slate-900">
             Workflows
           </a>
-          <Link to="/candidate/login" className="transition hover:text-slate-900">
-            Candidate Login
-          </Link>
-          <Link to="/recruiter/login" className="transition hover:text-slate-900">
-            Recruiter Login
-          </Link>
-          <Link
-            to="/auth"
-            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
-          >
-            Get Started
-          </Link>
+          {user ? (
+            <>
+              <Link
+                to={`/${user.role}/dashboard`}
+                className="font-semibold text-indigo-600 transition hover:text-indigo-700"
+              >
+                Dashboard
+              </Link>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link to="/candidate/login" className="transition hover:text-slate-900">
+                Candidate Login
+              </Link>
+              <Link to="/recruiter/login" className="transition hover:text-slate-900">
+                Recruiter Login
+              </Link>
+              <Link
+                to="/auth"
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+              >
+                Get Started
+              </Link>
+            </>
+          )}
         </nav>
 
         <button
@@ -55,19 +85,41 @@ export function Navbar() {
             <a href="/#workflows" onClick={() => setMobileOpen(false)}>
               Workflows
             </a>
-            <Link to="/candidate/login" onClick={() => setMobileOpen(false)}>
-              Candidate Login
-            </Link>
-            <Link to="/recruiter/login" onClick={() => setMobileOpen(false)}>
-              Recruiter Login
-            </Link>
-            <Link
-              to="/auth"
-              onClick={() => setMobileOpen(false)}
-              className="w-fit rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
-            >
-              Get Started
-            </Link>
+            {user ? (
+              <>
+                <Link
+                  to={`/${user.role}/dashboard`}
+                  onClick={() => setMobileOpen(false)}
+                  className="font-semibold text-indigo-600"
+                >
+                  Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link to="/candidate/login" onClick={() => setMobileOpen(false)}>
+                  Candidate Login
+                </Link>
+                <Link to="/recruiter/login" onClick={() => setMobileOpen(false)}>
+                  Recruiter Login
+                </Link>
+                <Link
+                  to="/auth"
+                  onClick={() => setMobileOpen(false)}
+                  className="w-fit rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Get Started
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

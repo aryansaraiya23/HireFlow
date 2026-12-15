@@ -64,3 +64,60 @@ export interface HealthStatus {
 export function fetchHealth(): Promise<HealthStatus> {
   return apiRequest<HealthStatus>('/health');
 }
+
+export type AuthRole = 'candidate' | 'recruiter';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: AuthRole;
+  createdAt: string;
+}
+
+export interface RegisterPayload {
+  fullName: string;
+  email: string;
+  password: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+  portalRole?: AuthRole;
+}
+
+export async function registerCandidate(payload: RegisterPayload): Promise<AuthUser> {
+  const data = await apiRequest<{ user: AuthUser }>('/auth/candidate/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function registerRecruiter(payload: RegisterPayload): Promise<AuthUser> {
+  const data = await apiRequest<{ user: AuthUser }>('/auth/recruiter/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function loginUser(payload: LoginPayload): Promise<AuthUser> {
+  const data = await apiRequest<{ user: AuthUser }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function logoutUser(): Promise<void> {
+  await apiRequest<{ message: string }>('/auth/logout', {
+    method: 'POST',
+  });
+}
+
+export async function fetchCurrentUser(): Promise<AuthUser> {
+  const data = await apiRequest<{ user: AuthUser }>('/auth/me');
+  return data.user;
+}

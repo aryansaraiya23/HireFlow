@@ -1,7 +1,7 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M3 — PostgreSQL Database Integration  
-**Status:** M3 Complete & Verified (Live Neon PostgreSQL connected & migrated; stopped before M4)  
+**Current Milestone:** M4 — JWT Authentication & Role-Based Authorization  
+**Status:** M4 Complete & Verified (Stopped before M5)  
 **Last Updated:** 2026-12-15
 
 ---
@@ -15,6 +15,13 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M4)
+- Added `users` table and `user_role` enum (`candidate`, `recruiter`) in `server/src/db/schema.ts`, generated `server/drizzle/0001_dark_swarm.sql`, and applied migration to Neon (`npm.cmd run db:migrate`).
+- Implemented Argon2id password hashing, server-enforced role registration (`/api/auth/candidate/register`, `/api/auth/recruiter/register`), login (`/api/auth/login`), logout (`/api/auth/logout`), session restoration (`/api/auth/me`), and RBAC check endpoints (`/api/auth/candidate/check`, `/api/auth/recruiter/check`).
+- Added HTTP-only `SameSite=Lax` JWT cookie utilities (`server/src/utils/jwt.ts`), `requireAuth` & `requireRole` middleware (`server/src/middleware/auth.ts`), CSRF origin verification (`server/src/middleware/csrf.ts`), and strict `JWT_SECRET` startup validation (`server/src/config/env.ts`, `server/src/index.ts`).
+- Connected React `AuthProvider` (`client/src/context/AuthContext.tsx`), `ProtectedRoute` / `PublicOnlyRoute`, `LoginForm`, `SignupForm`, `Navbar`, and minimal role dashboard shells (`CandidateDashboardPage`, `RecruiterDashboardPage`).
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, safe startup failure when `JWT_SECRET` is missing, and 11/11 Vitest + Supertest integration tests (`server/tests/auth.test.ts`).
 
 ## Completed Work (M3)
 - Installed `drizzle-orm` and `pg` (plus `@types/pg` and `drizzle-kit` devDependencies) in `server/`.
