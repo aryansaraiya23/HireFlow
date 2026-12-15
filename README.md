@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M1 (Frontend and Backend Foundation) Complete — Workspace, Express API (`/api/health`), and React/Vite landing page implemented and verified. Database, auth, and business features are intentionally deferred to upcoming milestones.
+> **Project Status:** M3 (PostgreSQL Database Integration) Implemented — Drizzle ORM, `pg` driver, `drizzle.config.ts`, initial migration (`system_metadata`), and `/api/health` + `/api/health/db` endpoints added. Live Neon query/migration requires adding `DATABASE_URL` to `server/.env`.
 
 ---
 
@@ -71,6 +71,32 @@ HireFlow addresses these problems in a single cohesive platform built as a **mod
 Copy the example environment files before customizing local values:
 - Backend: [`server/.env.example`](server/.env.example) → `server/.env`
 - Frontend: [`client/.env.example`](client/.env.example) → `client/.env`
+
+### Frontend Routes (M2)
+- `/` — HireFlow Landing Page (with live `/api/health` status badge)
+- `/auth` — Candidate / Recruiter Role Selection
+- `/candidate/login` & `/candidate/signup` — Candidate Authentication UI
+- `/recruiter/login` & `/recruiter/signup` — Recruiter Authentication UI
+- `/forgot-password` — Forgot Password UI Placeholder
+
+### Database & Migrations (M3)
+1. Copy [`server/.env.example`](server/.env.example) to `server/.env` and set `DATABASE_URL` to your Neon PostgreSQL connection string (`?sslmode=require`).
+2. Generate and apply Drizzle migrations:
+
+```powershell
+# Generate SQL migrations from server/src/db/schema.ts
+npm.cmd run db:generate
+
+# Apply pending migrations to Neon PostgreSQL
+npm.cmd run db:migrate
+
+# Optional: inspect database via Drizzle Studio
+npm.cmd run db:studio --workspace=server
+```
+
+3. Verify database connectivity:
+   - `GET /api/health` — returns API status plus `database` (`connected`, `unconfigured`, or `error`).
+   - `GET /api/health/db` — returns `200` when connected or `503` with diagnostic code/message when unconfigured or unreachable.
 
 ### Commands (Windows PowerShell)
 > **Note:** If PowerShell blocks `npm` (`npm.ps1 cannot be loaded because running scripts is disabled`), use `npm.cmd` instead.

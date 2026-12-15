@@ -1,5 +1,12 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const serverEnvPath = path.resolve(currentDir, '../../.env');
+
+// Load server/.env regardless of whether the process is launched from root or server/
+dotenv.config({ path: serverEnvPath });
 dotenv.config();
 
 const parsePort = (raw: string | undefined, fallback: number): number => {
@@ -11,10 +18,26 @@ const parsePort = (raw: string | undefined, fallback: number): number => {
   return parsed;
 };
 
+const parseDatabaseUrl = (raw: string | undefined): string | null => {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+};
+
 export interface EnvConfig {
   port: number;
   nodeEnv: 'development' | 'production' | 'test';
   clientOrigin: string;
+  databaseUrl: string | null;
+  databaseUrlRawProvided: boolean;
 }
 
 const rawNodeEnv = process.env.NODE_ENV ?? 'development';
@@ -25,4 +48,6 @@ export const env: EnvConfig = {
   port: parsePort(process.env.PORT, 5000),
   nodeEnv,
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
+  databaseUrl: parseDatabaseUrl(process.env.DATABASE_URL),
+  databaseUrlRawProvided: Boolean(process.env.DATABASE_URL?.trim()),
 };

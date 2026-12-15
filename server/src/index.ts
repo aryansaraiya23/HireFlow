@@ -1,16 +1,29 @@
+import './config/dns.js';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
+import { closeDatabase } from './db/index.js';
 
 const app = createApp();
 
 const server = app.listen(env.port, () => {
-  console.log(`[HireFlow API] Listening on http://localhost:${env.port} (${env.nodeEnv})`);
+  const dbState = env.databaseUrl
+    ? 'DATABASE_URL configured'
+    : 'DATABASE_URL not configured (running without DB)';
+  console.log(
+    `[HireFlow API] Listening on http://localhost:${env.port} (${env.nodeEnv}) · ${dbState}`,
+  );
 });
 
 const shutdown = (signal: string) => {
   console.log(`[HireFlow API] Received ${signal}, shutting down gracefully...`);
-  server.close(() => {
-    process.exit(0);
+  server.close(async () => {
+    try {
+      await closeDatabase();
+    } catch (err) {
+      console.error('[HireFlow API] Error closing database pool:', err);
+    } finally {
+      process.exit(0);
+    }
   });
 };
 

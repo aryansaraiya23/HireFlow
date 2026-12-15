@@ -16,15 +16,24 @@ export function Navbar() {
         </Link>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-          <a href="#features" className="transition hover:text-slate-900">
+          <a href="/#features" className="transition hover:text-slate-900">
             Capabilities
           </a>
-          <a href="#workflows" className="transition hover:text-slate-900">
+          <a href="/#workflows" className="transition hover:text-slate-900">
             Workflows
           </a>
-          <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-            M1 Foundation
-          </span>
+          <Link to="/candidate/login" className="transition hover:text-slate-900">
+            Candidate Login
+          </Link>
+          <Link to="/recruiter/login" className="transition hover:text-slate-900">
+            Recruiter Login
+          </Link>
+          <Link
+            to="/auth"
+            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+          >
+            Get Started
+          </Link>
         </nav>
 
         <button
@@ -40,15 +49,25 @@ export function Navbar() {
       {mobileOpen && (
         <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
           <div className="flex flex-col gap-3 text-sm font-medium text-slate-700">
-            <a href="#features" onClick={() => setMobileOpen(false)}>
+            <a href="/#features" onClick={() => setMobileOpen(false)}>
               Capabilities
             </a>
-            <a href="#workflows" onClick={() => setMobileOpen(false)}>
+            <a href="/#workflows" onClick={() => setMobileOpen(false)}>
               Workflows
             </a>
-            <span className="w-fit rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-              M1 Foundation
-            </span>
+            <Link to="/candidate/login" onClick={() => setMobileOpen(false)}>
+              Candidate Login
+            </Link>
+            <Link to="/recruiter/login" onClick={() => setMobileOpen(false)}>
+              Recruiter Login
+            </Link>
+            <Link
+              to="/auth"
+              onClick={() => setMobileOpen(false)}
+              className="w-fit rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+            >
+              Get Started
+            </Link>
           </div>
         </div>
       )}

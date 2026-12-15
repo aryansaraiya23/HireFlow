@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { BackendStatusBadge } from '../components/BackendStatusBadge';
 import { FeatureCard } from '../components/FeatureCard';
 import { Footer } from '../components/Footer';
@@ -83,18 +84,18 @@ export function LandingPage() {
               </p>
 
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-                <a
-                  href="#features"
+                <Link
+                  to="/auth"
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 sm:w-auto"
                 >
-                  Explore Capabilities
+                  Get Started
                   <ArrowRight className="h-4 w-4" />
-                </a>
+                </Link>
                 <a
-                  href="#workflows"
+                  href="#features"
                   className="inline-flex w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:w-auto"
                 >
-                  View Dual Workflows
+                  Explore Capabilities
                 </a>
               </div>
             </div>
@@ -137,6 +138,21 @@ export function LandingPage() {
                   <li>• Track every application transition in an immutable timeline</li>
                   <li>• Chat with recruiters, export interviews (.ics), and accept PDF offers</li>
                 </ul>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <Link
+                    to="/candidate/signup"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                  >
+                    Candidate Signup
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                  <Link
+                    to="/candidate/login"
+                    className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Sign In
+                  </Link>
+                </div>
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 sm:p-8">
@@ -152,6 +168,21 @@ export function LandingPage() {
                   <li>• Share OA/interview links and message candidates in real time</li>
                   <li>• Issue tamper-evident PDF offers with automatic job closure</li>
                 </ul>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <Link
+                    to="/recruiter/signup"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Recruiter Signup
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                  <Link
+                    to="/recruiter/login"
+                    className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Sign In
+                  </Link>
+                </div>
               </div>
             </div>
           </div>

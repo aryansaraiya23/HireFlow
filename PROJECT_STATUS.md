@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M1 — Frontend and Backend Foundation  
-**Status:** M1 Complete & Verified (Stopped before M2)  
-**Last Updated:** 2026-12-14
+**Current Milestone:** M3 — PostgreSQL Database Integration  
+**Status:** M3 Complete & Verified (Live Neon PostgreSQL connected & migrated; stopped before M4)  
+**Last Updated:** 2026-12-15
 
 ---
 
@@ -15,6 +15,22 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M3)
+- Installed `drizzle-orm` and `pg` (plus `@types/pg` and `drizzle-kit` devDependencies) in `server/`.
+- Updated `server/.env.example` and `server/src/config/env.ts` to support `DATABASE_URL` loaded from `server/.env` regardless of working directory.
+- Created centralized database module (`server/src/db/index.ts`) with bounded connection pool, `getDb()`, `checkDatabaseHealth()`, and `closeDatabase()` wired into graceful shutdown (`server/src/index.ts`).
+- Created `server/drizzle.config.ts` and minimal non-speculative `system_metadata` table in `server/src/db/schema.ts`, and generated initial migration `server/drizzle/0000_parallel_ben_urich.sql`.
+- Extended `GET /api/health` with `database` status and added `GET /api/health/db` returning `200` (connected) or `503` (unconfigured/unavailable).
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run db:generate`, Vite `/api/health` proxy, and graceful `503` responses for missing and unreachable `DATABASE_URL`.
+- Added centralized DNS resolver configuration (`server/src/config/dns.ts`) using `dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1'])` and `createDnsAwareSocket()` for `pg.Pool` so Neon hostnames resolve cleanly even when local OS DNS refuses `*.aws.neon.tech`, while preserving `DATABASE_URL` and TLS SSL verification.
+- Verified live Neon migration (`npm.cmd run db:migrate`), Drizzle ORM query on `system_metadata`, `GET /api/health` (`200`, `status: "ok"`, `database.status: "connected"`), `GET /api/health/db` (`200`), and Vite-proxied `http://localhost:5173/api/health` (`200`).
+
+## Completed Work (M2)
+- Built reusable authentication UI primitives in `client/src/components/auth/` (`AuthLayout`, `FormField`, `PasswordInput`, `LoginForm`, `SignupForm`) and validation helpers in `client/src/lib/validation.ts`.
+- Implemented responsive pages for role selection (`/auth`), Candidate login/signup (`/candidate/login`, `/candidate/signup`), Recruiter login/signup (`/recruiter/login`, `/recruiter/signup`), and Forgot Password placeholder (`/forgot-password`).
+- Added role switcher tabs, password visibility toggles, role-specific signup fields, client-side validation & error states, and navigation links in `Navbar` and `LandingPage`.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, validation helper logic, all auth routes returning `200`, and intact M1 `/api/health` proxy communication.
 
 ## Completed Work (M1)
 - Configured npm workspaces (`client`, `server`), root scripts (`dev`, `build`, `typecheck`, `start`), `.gitignore`, and `.env.example` files.
@@ -49,7 +65,7 @@
 ---
 
 ## Unresolved Decisions Requiring User Approval
-1. **Database Provider:** Confirm using **Neon Free Tier** (persistent PostgreSQL + `pgvector`, 1 GB limit, no credit card) instead of Render's free PostgreSQL (which deletes data after 30 days).
+1. **Database Provider:** Approved **Neon Free Tier** (integrated via `pg` + Drizzle ORM in M3).
 2. **File Storage (Resumes & Offer PDFs):** Choose between:
    - **Supabase Storage Free Tier** (1 GB free, no credit card required), OR
    - **Cloudinary Free Tier** (raw/PDF storage, no credit card required), OR
