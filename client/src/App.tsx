@@ -8,9 +8,12 @@ import { RecruiterLoginPage } from './pages/auth/RecruiterLoginPage';
 import { RecruiterSignupPage } from './pages/auth/RecruiterSignupPage';
 import { RoleSelectPage } from './pages/auth/RoleSelectPage';
 import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
+import { CandidateProfilePage } from './pages/candidate/CandidateProfilePage';
 import { LandingPage } from './pages/LandingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { RecruiterCompanyPage } from './pages/recruiter/RecruiterCompanyPage';
 import { RecruiterDashboardPage } from './pages/recruiter/RecruiterDashboardPage';
+import { RecruiterProfilePage } from './pages/recruiter/RecruiterProfilePage';
 
 export function App() {
   return (
@@ -68,10 +71,34 @@ export function App() {
             }
           />
           <Route
+            path="/candidate/profile"
+            element={
+              <ProtectedRoute allowedRoles={['candidate']}>
+                <CandidateProfilePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/recruiter/dashboard"
             element={
               <ProtectedRoute allowedRoles={['recruiter']}>
                 <RecruiterDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/profile"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <RecruiterProfilePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/company"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <RecruiterCompanyPage />
               </ProtectedRoute>
             }
           />

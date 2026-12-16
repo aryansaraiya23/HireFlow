@@ -121,3 +121,222 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
   const data = await apiRequest<{ user: AuthUser }>('/auth/me');
   return data.user;
 }
+
+export interface EducationEntry {
+  institution: string;
+  degree: string;
+  fieldOfStudy?: string;
+  startYear: string;
+  endYear?: string;
+}
+
+export interface ExperienceEntry {
+  company: string;
+  title: string;
+  startDate: string;
+  endDate?: string;
+  description?: string;
+}
+
+export interface CandidateProfile {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  location: string;
+  summary: string;
+  skills: string[];
+  education: EducationEntry[];
+  experience: ExperienceEntry[];
+  resumeUrl: string | null;
+  portfolioUrl: string | null;
+  linkedinUrl: string | null;
+  githubUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CandidateProfilePayload {
+  fullName: string;
+  phone?: string | null;
+  location: string;
+  summary: string;
+  skills: string[];
+  education: EducationEntry[];
+  experience: ExperienceEntry[];
+  resumeUrl?: string | null;
+  portfolioUrl?: string | null;
+  linkedinUrl?: string | null;
+  githubUrl?: string | null;
+}
+
+export interface RecruiterProfile {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  designation: string;
+  linkedinUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecruiterProfilePayload {
+  fullName: string;
+  phone?: string | null;
+  designation: string;
+  linkedinUrl?: string | null;
+}
+
+export type CompanyMemberRole = 'admin' | 'member';
+export type CompanyMemberStatus = 'pending' | 'active' | 'rejected';
+
+export interface Company {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  industry: string;
+  description: string;
+  websiteUrl: string | null;
+  linkedinUrl: string | null;
+  headquarters: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CompanySearchItem {
+  id: string;
+  name: string;
+  slug: string;
+  industry: string;
+  headquarters: string | null;
+  logoUrl: string | null;
+  websiteUrl: string | null;
+}
+
+export interface CompanyMembership {
+  id: string;
+  companyId: string;
+  companyName: string;
+  companySlug: string;
+  role: CompanyMemberRole;
+  status: CompanyMemberStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CompanyMemberItem {
+  id: string;
+  userId: string;
+  role: CompanyMemberRole;
+  status: CompanyMemberStatus;
+  createdAt: string;
+  updatedAt: string;
+  fullName: string;
+  email: string;
+  designation: string | null;
+}
+
+export interface CompanyInputPayload {
+  name: string;
+  industry: string;
+  description: string;
+  websiteUrl?: string | null;
+  linkedinUrl?: string | null;
+  logoUrl?: string | null;
+  headquarters?: string | null;
+}
+
+export function fetchMyCandidateProfile(): Promise<{
+  user: Pick<AuthUser, 'id' | 'email' | 'fullName' | 'role'>;
+  profile: CandidateProfile | null;
+}> {
+  return apiRequest('/profiles/candidate/me');
+}
+
+export function saveMyCandidateProfile(payload: CandidateProfilePayload): Promise<{
+  user: Pick<AuthUser, 'id' | 'email' | 'fullName' | 'role'>;
+  profile: CandidateProfile;
+}> {
+  return apiRequest('/profiles/candidate/me', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMyRecruiterProfile(): Promise<{
+  user: Pick<AuthUser, 'id' | 'email' | 'fullName' | 'role'>;
+  profile: RecruiterProfile | null;
+}> {
+  return apiRequest('/profiles/recruiter/me');
+}
+
+export function saveMyRecruiterProfile(payload: RecruiterProfilePayload): Promise<{
+  user: Pick<AuthUser, 'id' | 'email' | 'fullName' | 'role'>;
+  profile: RecruiterProfile;
+}> {
+  return apiRequest('/profiles/recruiter/me', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function searchCompanies(query: string): Promise<{ companies: CompanySearchItem[] }> {
+  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  return apiRequest(`/companies/search${qs}`);
+}
+
+export function fetchMyCompany(): Promise<{
+  membership: CompanyMembership | null;
+  company: Company | null;
+}> {
+  return apiRequest('/companies/me');
+}
+
+export function createCompany(payload: CompanyInputPayload): Promise<{
+  company: Company;
+  membership: CompanyMembership;
+}> {
+  return apiRequest('/companies', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function joinCompany(companyId: string): Promise<{
+  membership: CompanyMembership;
+}> {
+  return apiRequest(`/companies/${companyId}/join`, {
+    method: 'POST',
+  });
+}
+
+export function updateCompany(
+  companyId: string,
+  payload: CompanyInputPayload,
+): Promise<{ company: Company }> {
+  return apiRequest(`/companies/${companyId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchCompanyMembers(
+  companyId: string,
+): Promise<{ members: CompanyMemberItem[] }> {
+  return apiRequest(`/companies/${companyId}/members`);
+}
+
+export function processCompanyMember(
+  companyId: string,
+  memberId: string,
+  action: 'approve' | 'reject',
+): Promise<{ member: CompanyMemberItem }> {
+  return apiRequest(`/companies/${companyId}/members/${memberId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action }),
+  });
+}

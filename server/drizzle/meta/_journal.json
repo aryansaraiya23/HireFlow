@@ -15,6 +15,27 @@
       "when": 1797327172448,
       "tag": "0001_dark_swarm",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797414840233,
+      "tag": "0002_safe_iron_monger",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797421191099,
+      "tag": "0003_massive_invisible_woman",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797421316428,
+      "tag": "0004_worried_thanos",
+      "breakpoints": true
     }
   ]
 }

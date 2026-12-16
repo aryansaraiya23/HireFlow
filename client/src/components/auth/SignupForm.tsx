@@ -3,8 +3,6 @@ import {
   AlertCircle,
   ArrowRight,
   Briefcase,
-  Building2,
-  Globe,
   Loader2,
   Mail,
   User,
@@ -15,7 +13,6 @@ import { ApiClientError } from '../../lib/api';
 import {
   validateConfirmPassword,
   validateEmail,
-  validateOptionalUrl,
   validatePassword,
   validateRequired,
   type UserRole,
@@ -32,9 +29,6 @@ interface SignupErrors {
   email?: string | null;
   headline?: string | null;
   experience?: string | null;
-  companyName?: string | null;
-  jobTitle?: string | null;
-  companyWebsite?: string | null;
   password?: string | null;
   confirmPassword?: string | null;
 }
@@ -47,9 +41,6 @@ export function SignupForm({ role }: SignupFormProps) {
   const [email, setEmail] = useState('');
   const [headline, setHeadline] = useState('');
   const [experience, setExperience] = useState('0-2 years');
-  const [companyName, setCompanyName] = useState('');
-  const [jobTitle, setJobTitle] = useState('');
-  const [companyWebsite, setCompanyWebsite] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState<SignupErrors>({});
@@ -81,10 +72,6 @@ export function SignupForm({ role }: SignupFormProps) {
     if (role === 'candidate') {
       nextErrors.headline = validateRequired(headline, 'Primary role or headline');
       nextErrors.experience = validateRequired(experience, 'Experience level');
-    } else {
-      nextErrors.companyName = validateRequired(companyName, 'Company name');
-      nextErrors.jobTitle = validateRequired(jobTitle, 'Your job title');
-      nextErrors.companyWebsite = validateOptionalUrl(companyWebsite);
     }
 
     const hasAnyError = Object.values(nextErrors).some(Boolean);
@@ -163,7 +150,7 @@ export function SignupForm({ role }: SignupFormProps) {
         required
       />
 
-      {role === 'candidate' ? (
+      {role === 'candidate' && (
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             id="candidate-headline"
@@ -198,51 +185,6 @@ export function SignupForm({ role }: SignupFormProps) {
             </select>
           </div>
         </div>
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField
-              id="recruiter-company"
-              label="Company name"
-              value={companyName}
-              onChange={(val) => {
-                setCompanyName(val);
-                clearError('companyName');
-              }}
-              placeholder="Acme Labs"
-              icon={Building2}
-              error={errors.companyName}
-              required
-            />
-            <FormField
-              id="recruiter-title"
-              label="Your title"
-              value={jobTitle}
-              onChange={(val) => {
-                setJobTitle(val);
-                clearError('jobTitle');
-              }}
-              placeholder="Technical Recruiter"
-              icon={Briefcase}
-              error={errors.jobTitle}
-              required
-            />
-          </div>
-          <FormField
-            id="recruiter-website"
-            label="Company website"
-            type="url"
-            value={companyWebsite}
-            onChange={(val) => {
-              setCompanyWebsite(val);
-              clearError('companyWebsite');
-            }}
-            placeholder="https://acmelabs.com"
-            icon={Globe}
-            error={errors.companyWebsite}
-            hint="Optional — helps verify your company profile."
-          />
-        </>
       )}
 
       <PasswordInput

@@ -1,0 +1,268 @@
+import { eq, like } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { closeDatabase, getDb } from '../src/db/index.js';
+import {
+  candidateProfiles,
+  companies,
+  companyMembers,
+  recruiterProfiles,
+  users,
+} from '../src/db/schema.js';
+
+const TEST_JWT_SECRET = 'test-only-ephemeral-secret-at-least-32-chars-long-12345';
+const RUN_ID = Date.now();
+const REC_ADMIN_EMAIL = `rec-admin-${RUN_ID}@hireflow-company-test.local`;
+const REC_MEMBER_EMAIL = `rec-member-${RUN_ID}@hireflow-company-test.local`;
+const REC_REJECTED_EMAIL = `rec-rejected-${RUN_ID}@hireflow-company-test.local`;
+const REC_OTHER_EMAIL = `rec-other-${RUN_ID}@hireflow-company-test.local`;
+const CAND_EMAIL = `cand-${RUN_ID}@hireflow-company-test.local`;
+const PASSWORD = 'StrongPassword123';
+
+describe('M5 Company-Centric Revision & Migration Verification', () => {
+  const app = createApp();
+  const originalJwtSecret = process.env.JWT_SECRET;
+
+  const adminAgent = request.agent(app);
+  const memberAgent = request.agent(app);
+  const rejectedAgent = request.agent(app);
+  const otherAdminAgent = request.agent(app);
+  const candAgent = request.agent(app);
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+
+    await adminAgent.post('/api/auth/recruiter/register').send({
+      fullName: 'Company Admin',
+      email: REC_ADMIN_EMAIL,
+      password: PASSWORD,
+    });
+    await memberAgent.post('/api/auth/recruiter/register').send({
+      fullName: 'Company Member',
+      email: REC_MEMBER_EMAIL,
+      password: PASSWORD,
+    });
+    await rejectedAgent.post('/api/auth/recruiter/register').send({
+      fullName: 'Rejected Applicant',
+      email: REC_REJECTED_EMAIL,
+      password: PASSWORD,
+    });
+    await otherAdminAgent.post('/api/auth/recruiter/register').send({
+      fullName: 'Other Admin',
+      email: REC_OTHER_EMAIL,
+      password: PASSWORD,
+    });
+    await candAgent.post('/api/auth/candidate/register').send({
+      fullName: 'Candidate User',
+      email: CAND_EMAIL,
+      password: PASSWORD,
+    });
+  });
+
+  afterAll(async () => {
+    try {
+      const db = getDb();
+      await db.delete(companies).where(like(companies.slug, `test-co-${RUN_ID}%`));
+      await db.delete(users).where(like(users.email, '%@hireflow-company-test.local'));
+    } finally {
+      await closeDatabase();
+      if (originalJwtSecret === undefined) {
+        delete process.env.JWT_SECRET;
+      } else {
+        process.env.JWT_SECRET = originalJwtSecret;
+      }
+    }
+  });
+
+  it('preserves existing Jane Street company, active admin membership, and user/profile records', async () => {
+    const db = getDb();
+
+    const [janeStreet] = await db
+      .select()
+      .from(companies)
+      .where(eq(companies.normalizedName, 'jane street'))
+      .limit(1);
+
+    expect(janeStreet).toBeDefined();
+    expect(janeStreet.name).toBe('Jane Street');
+    expect(janeStreet.slug).toBe('jane-street');
+    expect(janeStreet.industry).toBe('Hedge Fund');
+
+    const [aryan] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, 'aryan@janestreet.com'))
+      .limit(1);
+    expect(aryan).toBeDefined();
+
+    const aryanMemberships = await db
+      .select()
+      .from(companyMembers)
+      .where(eq(companyMembers.userId, aryan.id));
+    expect(aryanMemberships).toHaveLength(1);
+    expect(aryanMemberships[0].companyId).toBe(janeStreet.id);
+    expect(aryanMemberships[0].role).toBe('admin');
+    expect(aryanMemberships[0].status).toBe('active');
+
+    const [aryanProfile] = await db
+      .select()
+      .from(recruiterProfiles)
+      .where(eq(recruiterProfiles.userId, aryan.id))
+      .limit(1);
+    expect(aryanProfile).toBeDefined();
+    expect(aryanProfile.designation).toBe('Senior Technical Recruiter');
+
+    const [john] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, 'john@example.com'))
+      .limit(1);
+    expect(john).toBeDefined();
+
+    const [johnProfile] = await db
+      .select()
+      .from(candidateProfiles)
+      .where(eq(candidateProfiles.userId, john.id))
+      .limit(1);
+    expect(johnProfile).toBeDefined();
+  });
+
+  it('blocks candidates from recruiter company APIs with 403', async () => {
+    const res = await candAgent.get('/api/companies/me');
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('handles concurrent company creation safely (one succeeds, one receives 409)', async () => {
+    const companyName = `Test Co ${RUN_ID} Alpha`;
+    const payload = {
+      name: companyName,
+      industry: 'Technology',
+      description: 'A test company created to verify atomic and concurrent creation.',
+    };
+
+    const [r1, r2] = await Promise.all([
+      adminAgent.post('/api/companies').send(payload),
+      otherAdminAgent.post('/api/companies').send({ ...payload, name: `  ${companyName.toUpperCase()}  ` }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+
+    const winner = r1.status === 201 ? r1 : r2;
+    expect(winner.body.data.membership.role).toBe('admin');
+    expect(winner.body.data.membership.status).toBe('active');
+  });
+
+  it('enforces membership request, pending isolation, duplicate prevention, concurrent approval, and single-company limit', async () => {
+    // Ensure adminAgent owns the company (or create a fresh one for deterministic flow)
+    const meAdmin = await adminAgent.get('/api/companies/me');
+    let companyId: string;
+    if (meAdmin.body.data.company) {
+      companyId = meAdmin.body.data.company.id;
+    } else {
+      const created = await adminAgent.post('/api/companies').send({
+        name: `Test Co ${RUN_ID} Beta`,
+        industry: 'Technology',
+        description: 'Second test company for membership workflow verification.',
+      });
+      expect(created.status).toBe(201);
+      companyId = created.body.data.company.id;
+    }
+
+    // Create a second company with otherAdminAgent (if it doesn't already own one)
+    const meOther = await otherAdminAgent.get('/api/companies/me');
+    let otherCompanyId: string;
+    if (meOther.body.data.company) {
+      otherCompanyId = meOther.body.data.company.id;
+    } else {
+      const createdOther = await otherAdminAgent.post('/api/companies').send({
+        name: `Test Co ${RUN_ID} Gamma`,
+        industry: 'Fintech',
+        description: 'Other company for cross-company authorization checks.',
+      });
+      expect(createdOther.status).toBe(201);
+      otherCompanyId = createdOther.body.data.company.id;
+    }
+
+    // Member requests to join companyId
+    const joinRes = await memberAgent.post(`/api/companies/${companyId}/join`);
+    expect(joinRes.status).toBe(201);
+    expect(joinRes.body.data.membership.status).toBe('pending');
+    expect(joinRes.body.data.membership.role).toBe('member');
+    const memberId = joinRes.body.data.membership.id as string;
+
+    // Duplicate request to same company fails with 409
+    const dupJoin = await memberAgent.post(`/api/companies/${companyId}/join`);
+    expect(dupJoin.status).toBe(409);
+
+    // Attempt to join a second company while pending fails with 409 (DB partial unique index + service check)
+    const joinSecond = await memberAgent.post(`/api/companies/${otherCompanyId}/join`);
+    expect(joinSecond.status).toBe(409);
+    expect(joinSecond.body.error.code).toBe('ACTIVE_OR_PENDING_MEMBERSHIP_EXISTS');
+
+    // Pending member cannot access protected company resources
+    const pendingMe = await memberAgent.get('/api/companies/me');
+    expect(pendingMe.status).toBe(200);
+    expect(pendingMe.body.data.membership.status).toBe('pending');
+    expect(pendingMe.body.data.company).toBeNull();
+
+    const pendingEdit = await memberAgent.put(`/api/companies/${companyId}`).send({
+      name: 'Unauthorized Edit',
+      industry: 'Tech',
+      description: 'Should be blocked because membership is pending.',
+    });
+    expect(pendingEdit.status).toBe(403);
+
+    const pendingList = await memberAgent.get(`/api/companies/${companyId}/members`);
+    expect(pendingList.status).toBe(403);
+
+    // Unauthorized admin (admin of otherCompanyId) cannot approve memberId
+    const crossAdminApprove = await otherAdminAgent
+      .patch(`/api/companies/${companyId}/members/${memberId}`)
+      .send({ action: 'approve' });
+    expect(crossAdminApprove.status).toBe(403);
+
+    // Concurrent approval/rejection by active admin -> one succeeds (200), one returns 409
+    const [a1, a2] = await Promise.all([
+      adminAgent.patch(`/api/companies/${companyId}/members/${memberId}`).send({ action: 'approve' }),
+      adminAgent.patch(`/api/companies/${companyId}/members/${memberId}`).send({ action: 'approve' }),
+    ]);
+    const approvalStatuses = [a1.status, a2.status].sort((a, b) => a - b);
+    expect(approvalStatuses).toEqual([200, 409]);
+
+    // Active member can now view shared company, but still cannot edit company or manage members
+    const activeMe = await memberAgent.get('/api/companies/me');
+    expect(activeMe.status).toBe(200);
+    expect(activeMe.body.data.membership.status).toBe('active');
+    expect(activeMe.body.data.company.id).toBe(companyId);
+
+    const memberEdit = await memberAgent.put(`/api/companies/${companyId}`).send({
+      name: 'Member Edit Attempt',
+      industry: 'Tech',
+      description: 'Members are not admins and cannot edit shared company info.',
+    });
+    expect(memberEdit.status).toBe(403);
+
+    // Active member cannot join another company
+    const activeJoinOther = await memberAgent.post(`/api/companies/${otherCompanyId}/join`);
+    expect(activeJoinOther.status).toBe(409);
+
+    // Rejected member flow
+    const rejJoin = await rejectedAgent.post(`/api/companies/${companyId}/join`);
+    expect(rejJoin.status).toBe(201);
+    const rejMemberId = rejJoin.body.data.membership.id as string;
+
+    const rejDecision = await adminAgent
+      .patch(`/api/companies/${companyId}/members/${rejMemberId}`)
+      .send({ action: 'reject' });
+    expect(rejDecision.status).toBe(200);
+    expect(rejDecision.body.data.member.status).toBe('rejected');
+
+    const rejMe = await rejectedAgent.get('/api/companies/me');
+    expect(rejMe.status).toBe(200);
+    expect(rejMe.body.data.membership.status).toBe('rejected');
+    expect(rejMe.body.data.company).toBeNull();
+  });
+});

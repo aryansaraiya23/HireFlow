@@ -47,3 +47,19 @@ export function validateOptionalUrl(value: string): string | null {
     return 'Enter a valid URL (e.g. https://company.com).';
   }
 }
+
+export function validateOptionalPhone(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^[+]?[\d\s\-()]{7,20}$/.test(trimmed)) {
+    return 'Enter a valid phone number (7–20 digits/characters).';
+  }
+  return null;
+}
+
+export function validateMinLength(value: string, min: number, fieldLabel: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return `${fieldLabel} is required.`;
+  if (trimmed.length < min) return `${fieldLabel} must be at least ${min} characters.`;
+  return null;
+}

@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M4 — JWT Authentication & Role-Based Authorization  
-**Status:** M4 Complete & Verified (Stopped before M5)  
-**Last Updated:** 2026-12-15
+**Current Milestone:** M5 — Candidate, Recruiter & Company Profiles (Company-Centric Revision)  
+**Status:** M5 Revision Complete & Verified (Stopped before M6)  
+**Last Updated:** 2026-12-16
 
 ---
 
@@ -15,6 +15,20 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M5 — Company-Centric Revision)
+- Added `companies` (unique `normalized_name` and `slug`) and `company_members` (including partial unique index `company_members_one_active_or_pending_per_user_idx` enforcing at most one `active` or `pending` membership per recruiter) via safe additive Migration `0003_massive_invisible_woman.sql`.
+- Backfilled existing `Jane Street` company data and assigned `aryan@janestreet.com` as `active` `admin`, verified all record counts (`users: 3`, `candidate_profiles: 1`, `recruiter_profiles: 1`, `companies: 1`, `company_members: 1`), and then dropped redundant company columns from `recruiter_profiles` via Migration `0004_worried_thanos.sql`.
+- Implemented `/api/companies/*` (`search`, `me`, atomic `POST /`, `join`, admin `PUT /:companyId`, `GET /:companyId/members`, concurrency-safe `PATCH /:companyId/members/:memberId`) with strict backend authorization blocking `pending`/`rejected` members from protected company resources.
+- Updated `RecruiterProfilePage` to personal fields only, added `RecruiterCompanyPage` (`/recruiter/company`) with create/join onboarding, pending/rejected states, and admin management, and updated `RecruiterDashboardPage` & `Navbar`.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and 21/21 Vitest + Supertest integration tests (`auth.test.ts` 11/11, `profiles.test.ts` 6/6, `companies.test.ts` 4/4 including Jane Street preservation and concurrency tests).
+
+## Completed Work (M5 — Initial)
+- Added `candidate_profiles` and `recruiter_profiles` tables in `server/src/db/schema.ts` with 1:1 `user_id` foreign keys (`ON DELETE CASCADE`, unique constraint) and no duplication of `users.full_name` or `users.email`.
+- Generated and applied Drizzle migration `server/drizzle/0002_safe_iron_monger.sql` to Neon PostgreSQL (`npm.cmd run db:migrate`).
+- Implemented role-protected, ownership-enforced profile endpoints in `server/src/routes/profiles.routes.ts` (`GET/POST/PUT /api/profiles/candidate/me`, `GET/POST/PUT /api/profiles/recruiter/me`, plus `:userId` ownership guard returning `403 FORBIDDEN`).
+- Implemented responsive `CandidateProfilePage` (`/candidate/profile`) and `RecruiterProfilePage` (`/recruiter/profile`) with structured view mode, create/edit forms, dynamic education/experience entries, validation, loading/success/error states, and automatic profile-completion redirects from both dashboards.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and 17/17 Vitest + Supertest integration tests (`server/tests/auth.test.ts` + `server/tests/profiles.test.ts`).
 
 ## Completed Work (M4)
 - Added `users` table and `user_role` enum (`candidate`, `recruiter`) in `server/src/db/schema.ts`, generated `server/drizzle/0001_dark_swarm.sql`, and applied migration to Neon (`npm.cmd run db:migrate`).

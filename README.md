@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M4 (JWT Authentication & Role-Based Authorization) Complete — Argon2id hashing, HTTP-only JWT cookie sessions, CSRF origin protection, RBAC middleware, and connected React auth/protected routes implemented and verified. Profiles, jobs, and other business features are not yet implemented.
+> **Project Status:** M5 (Candidate, Recruiter & Company Profiles — Company-Centric Revision) Complete — Dedicated `candidate_profiles`, `recruiter_profiles`, `companies`, and `company_members` tables, atomic company creation, membership approval workflows, and responsive UI implemented and verified. Jobs, applications, messaging, and AI matching are not yet implemented.
 
 ---
 
@@ -83,6 +83,20 @@ Copy the example environment files before customizing local values:
    - `POST /api/auth/login` & `POST /api/auth/logout`
    - `GET /api/auth/me` (session restoration)
    - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
+
+### Profiles & Companies (M5)
+- **Profile APIs** (role-protected & ownership-enforced):
+  - `GET /api/profiles/candidate/me`, `POST /api/profiles/candidate/me`, `PUT /api/profiles/candidate/me`
+  - `GET /api/profiles/recruiter/me`, `POST /api/profiles/recruiter/me`, `PUT /api/profiles/recruiter/me`
+- **Company & Membership APIs** (recruiter-only, company-centric):
+  - `GET /api/companies/search?q=...` — search existing companies
+  - `GET /api/companies/me` — recruiter's membership status (and shared company details only when `active`)
+  - `POST /api/companies` — atomically creates company + `active` `admin` membership
+  - `POST /api/companies/:companyId/join` — submits `pending` membership request (max 1 active/pending membership per recruiter)
+  - `PUT /api/companies/:companyId`, `GET /api/companies/:companyId/members`, `PATCH /api/companies/:companyId/members/:memberId` — active company admin management
+- **Frontend Routes:**
+  - `/candidate/profile` & `/recruiter/profile` — Personal profile creation, editing, and display
+  - `/recruiter/company` — Company onboarding (create or request to join), pending/rejected states, and admin team/company management
 
 ### Frontend Routes (M2 & M4)
 - `/` — HireFlow Landing Page (with live `/api/health` status badge)
