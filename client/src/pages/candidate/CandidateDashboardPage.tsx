@@ -81,11 +81,23 @@ export function CandidateDashboardPage() {
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <Link
-                    to="/candidate/profile"
+                    to="/jobs"
                     className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
                   >
+                    Browse Jobs
+                  </Link>
+                  <Link
+                    to="/candidate/applications"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Applications
+                  </Link>
+                  <Link
+                    to="/candidate/profile"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
                     <Pencil className="h-3.5 w-3.5" />
-                    Manage Profile
+                    Profile
                   </Link>
                   <button
                     type="button"

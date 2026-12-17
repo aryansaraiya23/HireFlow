@@ -16,6 +16,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  UserMinus,
   Users,
   X,
   XCircle,
@@ -24,6 +25,7 @@ import { useSearchParams } from 'react-router-dom';
 import { FormField } from '../../components/auth/FormField';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
+import { useAuth } from '../../context/AuthContext';
 import {
   ApiClientError,
   createCompany,
@@ -31,6 +33,7 @@ import {
   fetchMyCompany,
   joinCompany,
   processCompanyMember,
+  removeCompanyMember,
   searchCompanies,
   updateCompany,
   type Company,
@@ -41,6 +44,7 @@ import {
 import { validateMinLength, validateOptionalUrl, validateRequired } from '../../lib/validation';
 
 export function RecruiterCompanyPage() {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const isSetupPrompt = searchParams.get('setup') === '1';
 
@@ -222,6 +226,25 @@ export function RecruiterCompanyPage() {
     } catch (err) {
       setActionError(
         err instanceof ApiClientError ? err.message : 'Unable to process membership request.',
+      );
+    } finally {
+      setProcessingMemberId(null);
+    }
+  };
+
+  const handleRemoveMember = async (memberId: string) => {
+    if (!company) return;
+    setProcessingMemberId(memberId);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await removeCompanyMember(company.id, memberId);
+      setActionSuccess('Member removed from the company.');
+      const membersRes = await fetchCompanyMembers(company.id);
+      setMembers(membersRes.members);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : 'Unable to remove company member.',
       );
     } finally {
       setProcessingMemberId(null);
@@ -808,15 +831,28 @@ export function RecruiterCompanyPage() {
                               </button>
                             </>
                           ) : (
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                m.status === 'active'
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-rose-50 text-rose-700'
-                              }`}
-                            >
-                              {m.status}
-                            </span>
+                            <>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                  m.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {m.status}
+                              </span>
+                              {m.status === 'active' && m.userId !== user?.id && (
+                                <button
+                                  type="button"
+                                  disabled={processingMemberId === m.id}
+                                  onClick={() => void handleRemoveMember(m.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                                >
+                                  <UserMinus className="h-3.5 w-3.5" />
+                                  Remove
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </li>

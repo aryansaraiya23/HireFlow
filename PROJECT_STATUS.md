@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M5 — Candidate, Recruiter & Company Profiles (Company-Centric Revision)  
-**Status:** M5 Revision Complete & Verified (Stopped before M6)  
-**Last Updated:** 2026-12-16
+**Current Milestone:** M6 — Jobs, Applications & Search  
+**Status:** M6 Complete & Verified (Stopped before M7)  
+**Last Updated:** 2026-12-17
 
 ---
 
@@ -15,6 +15,13 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M6)
+- Added `jobs` (`draft | open | closed`, nullable `created_by_user_id` with `ON DELETE SET NULL`, `ON DELETE RESTRICT` on `company_id`, PostgreSQL `CHECK` constraints for salary & experience bounds) and `applications` (`applied`, `ON DELETE RESTRICT`, unique `(job_id, candidate_user_id)` index) via Migration `0005_strong_silver_surfer.sql` (inspected before applying to Neon).
+- Implemented `/api/jobs/*` (`company/me`, `POST /`, `PUT /:jobId`, `PATCH /:jobId/publish`, `PATCH /:jobId/close`, `GET /:jobId/applications`, `GET /` parameterized search with pagination `default 20 / max 50`, `GET /:jobId`) enforcing active company membership and company ownership.
+- Implemented `/api/applications/*` (`POST /` with candidate profile completeness check, `SELECT ... FOR UPDATE` job lock, and `409` duplicate protection; `GET /me` scoped to authenticated candidate).
+- Implemented frontend pages: `JobsBoardPage` (`/jobs`), `JobDetailPage` (`/jobs/:jobId`), `CandidateApplicationsPage` (`/candidate/applications`), `RecruiterJobsPage` (`/recruiter/jobs`), and `JobApplicantsPage` (`/recruiter/jobs/:jobId/applicants`), plus updated `Navbar` and dashboards.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and 27/27 Vitest + Supertest integration tests (`auth.test.ts` 11/11, `profiles.test.ts` 6/6, `companies.test.ts` 4/4, `jobs_applications.test.ts` 6/6).
 
 ## Completed Work (M5 — Company-Centric Revision)
 - Added `companies` (unique `normalized_name` and `slug`) and `company_members` (including partial unique index `company_members_one_active_or_pending_per_user_idx` enforcing at most one `active` or `pending` membership per recruiter) via safe additive Migration `0003_massive_invisible_woman.sql`.

@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M5 (Candidate, Recruiter & Company Profiles — Company-Centric Revision) Complete — Dedicated `candidate_profiles`, `recruiter_profiles`, `companies`, and `company_members` tables, atomic company creation, membership approval workflows, and responsive UI implemented and verified. Jobs, applications, messaging, and AI matching are not yet implemented.
+> **Project Status:** M6 (Jobs, Applications & Search) Complete — Company-owned `jobs` (`draft → open → closed`) and `applications` (`applied`), PostgreSQL CHECK & unique constraints, `SELECT ... FOR UPDATE` apply-vs-close concurrency protection, authenticated keyword/filter search, and responsive UI implemented and verified. Semantic search, messaging, and application status workflows are not yet implemented.
 
 ---
 
@@ -83,6 +83,22 @@ Copy the example environment files before customizing local values:
    - `POST /api/auth/login` & `POST /api/auth/logout`
    - `GET /api/auth/me` (session restoration)
    - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
+
+### Jobs & Applications (M6)
+- **Recruiter Job Management** (requires active company membership):
+  - `GET /api/jobs/company/me` — list company jobs with applicant counts
+  - `POST /api/jobs` — create `draft` job (company & creator derived server-side)
+  - `PUT /api/jobs/:jobId` — edit `draft`/`open` job fields
+  - `PATCH /api/jobs/:jobId/publish` (`draft → open`) & `PATCH /api/jobs/:jobId/close` (`open → closed`)
+  - `GET /api/jobs/:jobId/applications` — view applicants for a company job
+- **Authenticated Search & Candidate Applications:**
+  - `GET /api/jobs` & `GET /api/jobs/:jobId` — keyword/filter search (`q`, `location`, `workMode`, `employmentType`, `skill`, `minExp`, `maxExp`, paginated default 20 / max 50)
+  - `POST /api/applications` — apply to `open` job (requires completed candidate profile, locks job row `FOR UPDATE`, prevents duplicates via DB unique index)
+  - `GET /api/applications/me` — list candidate's own applications
+- **Frontend Routes:**
+  - `/jobs` & `/jobs/:jobId` — Authenticated job board, search/filters, and job detail/apply flow
+  - `/candidate/applications` — Candidate's submitted applications
+  - `/recruiter/jobs` & `/recruiter/jobs/:jobId/applicants` — Company job management & applicant viewer
 
 ### Profiles & Companies (M5)
 - **Profile APIs** (role-protected & ownership-enforced):

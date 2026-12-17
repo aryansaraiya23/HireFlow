@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, ne, or } from 'drizzle-orm';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -677,6 +677,99 @@ companiesRouter.patch(
         success: true,
         data: {
           member: updatedMember,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Active company admin: remove an active member from the company
+companiesRouter.delete(
+  '/:companyId/members/:memberId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const companyIdCheck = uuidSchema.safeParse(req.params.companyId);
+      const memberIdCheck = uuidSchema.safeParse(req.params.memberId);
+      if (!companyIdCheck.success || !memberIdCheck.success) {
+        throw new AppError('Invalid company or member ID.', 400, 'VALIDATION_ERROR');
+      }
+
+      const companyId = companyIdCheck.data;
+      const memberId = memberIdCheck.data;
+      const actingUserId = req.user!.userId;
+      const db = getDb();
+
+      const removedMember = await db.transaction(async (tx) => {
+        const [adminMembership] = await tx
+          .select({ id: companyMembers.id })
+          .from(companyMembers)
+          .where(
+            and(
+              eq(companyMembers.companyId, companyId),
+              eq(companyMembers.userId, actingUserId),
+              eq(companyMembers.role, 'admin'),
+              eq(companyMembers.status, 'active'),
+            ),
+          )
+          .limit(1);
+
+        if (!adminMembership) {
+          throw new AppError(
+            'Only active company admins can remove company members.',
+            403,
+            'FORBIDDEN',
+          );
+        }
+
+        const [deleted] = await tx
+          .delete(companyMembers)
+          .where(
+            and(
+              eq(companyMembers.id, memberId),
+              eq(companyMembers.companyId, companyId),
+              eq(companyMembers.status, 'active'),
+              ne(companyMembers.userId, actingUserId),
+            ),
+          )
+          .returning();
+
+        if (!deleted) {
+          const [existing] = await tx
+            .select({
+              id: companyMembers.id,
+              userId: companyMembers.userId,
+              status: companyMembers.status,
+            })
+            .from(companyMembers)
+            .where(and(eq(companyMembers.id, memberId), eq(companyMembers.companyId, companyId)))
+            .limit(1);
+
+          if (!existing) {
+            throw new AppError('Company member not found.', 404, 'MEMBER_NOT_FOUND');
+          }
+          if (existing.userId === actingUserId) {
+            throw new AppError(
+              'Admins cannot remove themselves from the company.',
+              400,
+              'CANNOT_REMOVE_SELF',
+            );
+          }
+          throw new AppError(
+            `Only active members can be removed (current status: ${existing.status}).`,
+            409,
+            'MEMBER_NOT_ACTIVE',
+          );
+        }
+
+        return deleted;
+      });
+
+      res.status(200).json({
+        success: true,
+        data: {
+          removedMemberId: removedMember.id,
         },
       });
     } catch (err) {

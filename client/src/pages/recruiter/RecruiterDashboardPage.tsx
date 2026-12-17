@@ -109,18 +109,25 @@ export function RecruiterDashboardPage() {
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <Link
+                    to="/recruiter/jobs"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    <Briefcase className="h-3.5 w-3.5" />
+                    Manage Jobs
+                  </Link>
+                  <Link
+                    to="/recruiter/company"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <Building2 className="h-3.5 w-3.5" />
+                    Company
+                  </Link>
+                  <Link
                     to="/recruiter/profile"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                   >
                     <Pencil className="h-3.5 w-3.5" />
-                    Personal Profile
-                  </Link>
-                  <Link
-                    to="/recruiter/company"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
-                  >
-                    <Building2 className="h-3.5 w-3.5" />
-                    Company Workspace
+                    Profile
                   </Link>
                   <button
                     type="button"

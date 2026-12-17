@@ -7,12 +7,17 @@ import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { RecruiterLoginPage } from './pages/auth/RecruiterLoginPage';
 import { RecruiterSignupPage } from './pages/auth/RecruiterSignupPage';
 import { RoleSelectPage } from './pages/auth/RoleSelectPage';
+import { CandidateApplicationsPage } from './pages/candidate/CandidateApplicationsPage';
 import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
 import { CandidateProfilePage } from './pages/candidate/CandidateProfilePage';
+import { JobDetailPage } from './pages/jobs/JobDetailPage';
+import { JobsBoardPage } from './pages/jobs/JobsBoardPage';
 import { LandingPage } from './pages/LandingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { JobApplicantsPage } from './pages/recruiter/JobApplicantsPage';
 import { RecruiterCompanyPage } from './pages/recruiter/RecruiterCompanyPage';
 import { RecruiterDashboardPage } from './pages/recruiter/RecruiterDashboardPage';
+import { RecruiterJobsPage } from './pages/recruiter/RecruiterJobsPage';
 import { RecruiterProfilePage } from './pages/recruiter/RecruiterProfilePage';
 
 export function App() {
@@ -79,10 +84,50 @@ export function App() {
             }
           />
           <Route
+            path="/candidate/applications"
+            element={
+              <ProtectedRoute allowedRoles={['candidate']}>
+                <CandidateApplicationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/jobs"
+            element={
+              <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+                <JobsBoardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/jobs/:jobId"
+            element={
+              <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+                <JobDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/recruiter/dashboard"
             element={
               <ProtectedRoute allowedRoles={['recruiter']}>
                 <RecruiterDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/jobs"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <RecruiterJobsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/jobs/:jobId/applicants"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <JobApplicantsPage />
               </ProtectedRoute>
             }
           />

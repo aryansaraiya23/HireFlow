@@ -264,5 +264,26 @@ describe('M5 Company-Centric Revision & Migration Verification', () => {
     expect(rejMe.status).toBe(200);
     expect(rejMe.body.data.membership.status).toBe('rejected');
     expect(rejMe.body.data.company).toBeNull();
-  });
+
+    // Remove active member checks:
+    // 1. Non-admin / other-company admin cannot remove active member
+    const unauthRemove = await otherAdminAgent.delete(`/api/companies/${companyId}/members/${memberId}`);
+    expect(unauthRemove.status).toBe(403);
+
+    // 2. Admin cannot remove themselves
+    const selfMembershipId = meAdmin.body.data.membership.id as string;
+    const selfRemove = await adminAgent.delete(`/api/companies/${companyId}/members/${selfMembershipId}`);
+    expect(selfRemove.status).toBe(400);
+    expect(selfRemove.body.error.code).toBe('CANNOT_REMOVE_SELF');
+
+    // 3. Active admin removes active member -> 200 and member has no company membership afterward
+    const removeRes = await adminAgent.delete(`/api/companies/${companyId}/members/${memberId}`);
+    expect(removeRes.status).toBe(200);
+    expect(removeRes.body.data.removedMemberId).toBe(memberId);
+
+    const memberAfterRemove = await memberAgent.get('/api/companies/me');
+    expect(memberAfterRemove.status).toBe(200);
+    expect(memberAfterRemove.body.data.membership).toBeNull();
+    expect(memberAfterRemove.body.data.company).toBeNull();
+  }, 15000);
 });

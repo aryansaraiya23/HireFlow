@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -139,9 +141,95 @@ export const companyMembers = pgTable(
   ],
 );
 
+export const jobStatusEnum = pgEnum('job_status', ['draft', 'open', 'closed']);
+export const employmentTypeEnum = pgEnum('employment_type', [
+  'full_time',
+  'part_time',
+  'internship',
+  'contract',
+]);
+export const workModeEnum = pgEnum('work_mode', ['onsite', 'remote', 'hybrid']);
+export const applicationStatusEnum = pgEnum('application_status', ['applied']);
+
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    location: text('location').notNull(),
+    workMode: workModeEnum('work_mode').notNull().default('onsite'),
+    employmentType: employmentTypeEnum('employment_type').notNull().default('full_time'),
+    experienceMinYears: integer('experience_min_years').notNull().default(0),
+    experienceMaxYears: integer('experience_max_years'),
+    salaryMin: integer('salary_min'),
+    salaryMax: integer('salary_max'),
+    salaryCurrency: text('salary_currency').notNull().default('INR'),
+    skillsRequired: text('skills_required')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    status: jobStatusEnum('status').notNull().default('draft'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check('jobs_exp_min_non_negative', sql`${table.experienceMinYears} >= 0`),
+    check(
+      'jobs_exp_max_gte_min',
+      sql`${table.experienceMaxYears} IS NULL OR ${table.experienceMaxYears} >= ${table.experienceMinYears}`,
+    ),
+    check('jobs_salary_min_non_negative', sql`${table.salaryMin} IS NULL OR ${table.salaryMin} >= 0`),
+    check('jobs_salary_max_non_negative', sql`${table.salaryMax} IS NULL OR ${table.salaryMax} >= 0`),
+    check(
+      'jobs_salary_max_gte_min',
+      sql`${table.salaryMin} IS NULL OR ${table.salaryMax} IS NULL OR ${table.salaryMax} >= ${table.salaryMin}`,
+    ),
+    index('jobs_company_status_idx').on(table.companyId, table.status),
+    index('jobs_status_created_idx').on(table.status, table.createdAt),
+    index('jobs_work_mode_type_idx').on(table.workMode, table.employmentType),
+  ],
+);
+
+export const applications = pgTable(
+  'applications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobs.id, { onDelete: 'restrict' }),
+    candidateUserId: uuid('candidate_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    coverNote: text('cover_note'),
+    resumeUrlSnapshot: text('resume_url_snapshot'),
+    status: applicationStatusEnum('status').notNull().default('applied'),
+    version: integer('version').notNull().default(1),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('applications_job_candidate_uidx').on(table.jobId, table.candidateUserId),
+    index('applications_job_status_idx').on(table.jobId, table.status),
+    index('applications_candidate_applied_idx').on(table.candidateUserId, table.appliedAt),
+  ],
+);
+
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
 export type CompanyMemberRole = (typeof companyMemberRoleEnum.enumValues)[number];
 export type CompanyMemberStatus = (typeof companyMemberStatusEnum.enumValues)[number];
+export type JobStatus = (typeof jobStatusEnum.enumValues)[number];
+export type EmploymentType = (typeof employmentTypeEnum.enumValues)[number];
+export type WorkMode = (typeof workModeEnum.enumValues)[number];
+export type ApplicationStatus = (typeof applicationStatusEnum.enumValues)[number];
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type CandidateProfileRow = typeof candidateProfiles.$inferSelect;
@@ -152,5 +240,9 @@ export type CompanyRow = typeof companies.$inferSelect;
 export type NewCompanyRow = typeof companies.$inferInsert;
 export type CompanyMemberRow = typeof companyMembers.$inferSelect;
 export type NewCompanyMemberRow = typeof companyMembers.$inferInsert;
+export type JobRow = typeof jobs.$inferSelect;
+export type NewJobRow = typeof jobs.$inferInsert;
+export type ApplicationRow = typeof applications.$inferSelect;
+export type NewApplicationRow = typeof applications.$inferInsert;
 export type SystemMetadataRow = typeof systemMetadata.$inferSelect;
 export type NewSystemMetadataRow = typeof systemMetadata.$inferInsert;

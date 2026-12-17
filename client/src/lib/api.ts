@@ -340,3 +340,219 @@ export function processCompanyMember(
     body: JSON.stringify({ action }),
   });
 }
+
+export function removeCompanyMember(
+  companyId: string,
+  memberId: string,
+): Promise<{ removedMemberId: string }> {
+  return apiRequest(`/companies/${companyId}/members/${memberId}`, {
+    method: 'DELETE',
+  });
+}
+
+export type JobStatus = 'draft' | 'open' | 'closed';
+export type WorkMode = 'onsite' | 'remote' | 'hybrid';
+export type EmploymentType = 'full_time' | 'part_time' | 'internship' | 'contract';
+
+export interface JobInputPayload {
+  title: string;
+  description: string;
+  location: string;
+  workMode: WorkMode;
+  employmentType: EmploymentType;
+  experienceMinYears: number;
+  experienceMaxYears?: number | null;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryCurrency?: string;
+  skillsRequired: string[];
+}
+
+export interface CompanyJobItem {
+  id: string;
+  companyId: string;
+  createdByUserId: string | null;
+  title: string;
+  description: string;
+  location: string;
+  workMode: WorkMode;
+  employmentType: EmploymentType;
+  experienceMinYears: number;
+  experienceMaxYears: number | null;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  skillsRequired: string[];
+  status: JobStatus;
+  publishedAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  applicantCount: number;
+}
+
+export interface JobSearchItem {
+  id: string;
+  title: string;
+  description: string;
+  location: string;
+  workMode: WorkMode;
+  employmentType: EmploymentType;
+  experienceMinYears: number;
+  experienceMaxYears: number | null;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  skillsRequired: string[];
+  status: JobStatus;
+  publishedAt: string | null;
+  createdAt: string;
+  company: {
+    id: string;
+    name: string;
+    slug: string;
+    industry: string;
+    logoUrl: string | null;
+    headquarters: string | null;
+  };
+}
+
+export interface JobDetail extends JobSearchItem {
+  companyId: string;
+  closedAt: string | null;
+  company: JobSearchItem['company'] & {
+    description: string;
+    websiteUrl: string | null;
+    linkedinUrl: string | null;
+  };
+}
+
+export interface SearchJobsParams {
+  q?: string;
+  location?: string;
+  workMode?: WorkMode | '';
+  employmentType?: EmploymentType | '';
+  skill?: string;
+  minExp?: number;
+  maxExp?: number;
+  page?: number;
+  limit?: number;
+}
+
+export interface CandidateApplicationItem {
+  id: string;
+  jobId: string;
+  status: 'applied';
+  coverNote: string | null;
+  resumeUrlSnapshot: string | null;
+  appliedAt: string;
+  updatedAt: string;
+  job: {
+    id: string;
+    title: string;
+    location: string;
+    workMode: WorkMode;
+    employmentType: EmploymentType;
+    status: JobStatus;
+  };
+  company: {
+    id: string;
+    name: string;
+    slug: string;
+    industry: string;
+  };
+}
+
+export interface JobApplicantItem {
+  applicationId: string;
+  status: 'applied';
+  coverNote: string | null;
+  resumeUrlSnapshot: string | null;
+  appliedAt: string;
+  candidateUserId: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  location: string | null;
+  summary: string | null;
+  skills: string[] | null;
+  portfolioUrl: string | null;
+  linkedinUrl: string | null;
+  githubUrl: string | null;
+}
+
+export function searchJobs(params: SearchJobsParams = {}): Promise<{
+  jobs: JobSearchItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.location?.trim()) qs.set('location', params.location.trim());
+  if (params.workMode) qs.set('workMode', params.workMode);
+  if (params.employmentType) qs.set('employmentType', params.employmentType);
+  if (params.skill?.trim()) qs.set('skill', params.skill.trim());
+  if (params.minExp !== undefined) qs.set('minExp', String(params.minExp));
+  if (params.maxExp !== undefined) qs.set('maxExp', String(params.maxExp));
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return apiRequest(`/jobs${query ? `?${query}` : ''}`);
+}
+
+export function fetchJobDetail(jobId: string): Promise<{ job: JobDetail; hasApplied: boolean }> {
+  return apiRequest(`/jobs/${jobId}`);
+}
+
+export function fetchMyCompanyJobs(): Promise<{ jobs: CompanyJobItem[] }> {
+  return apiRequest('/jobs/company/me');
+}
+
+export function createJob(payload: JobInputPayload): Promise<{ job: CompanyJobItem }> {
+  return apiRequest('/jobs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateJob(
+  jobId: string,
+  payload: JobInputPayload,
+): Promise<{ job: CompanyJobItem }> {
+  return apiRequest(`/jobs/${jobId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishJob(jobId: string): Promise<{ job: CompanyJobItem }> {
+  return apiRequest(`/jobs/${jobId}/publish`, {
+    method: 'PATCH',
+  });
+}
+
+export function closeJob(jobId: string): Promise<{ job: CompanyJobItem }> {
+  return apiRequest(`/jobs/${jobId}/close`, {
+    method: 'PATCH',
+  });
+}
+
+export function fetchJobApplications(jobId: string): Promise<{
+  job: { id: string; title: string; status: JobStatus };
+  applications: JobApplicantItem[];
+}> {
+  return apiRequest(`/jobs/${jobId}/applications`);
+}
+
+export function applyToJob(
+  jobId: string,
+  coverNote?: string | null,
+): Promise<{ application: { id: string; jobId: string; status: 'applied' } }> {
+  return apiRequest('/applications', {
+    method: 'POST',
+    body: JSON.stringify({ jobId, coverNote: coverNote ?? null }),
+  });
+}
+
+export function fetchMyApplications(): Promise<{ applications: CandidateApplicationItem[] }> {
+  return apiRequest('/applications/me');
+}

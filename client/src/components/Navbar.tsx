@@ -64,13 +64,37 @@ export function Navbar() {
               >
                 Profile
               </Link>
+              {user.role === 'candidate' && (
+                <>
+                  <Link
+                    to="/jobs"
+                    className={navLinkClass(location.pathname.startsWith('/jobs'))}
+                  >
+                    Jobs
+                  </Link>
+                  <Link
+                    to="/candidate/applications"
+                    className={navLinkClass(location.pathname === '/candidate/applications')}
+                  >
+                    Applications
+                  </Link>
+                </>
+              )}
               {user.role === 'recruiter' && (
-                <Link
-                  to="/recruiter/company"
-                  className={navLinkClass(location.pathname === '/recruiter/company')}
-                >
-                  Company
-                </Link>
+                <>
+                  <Link
+                    to="/recruiter/company"
+                    className={navLinkClass(location.pathname === '/recruiter/company')}
+                  >
+                    Company
+                  </Link>
+                  <Link
+                    to="/recruiter/jobs"
+                    className={navLinkClass(location.pathname.startsWith('/recruiter/jobs'))}
+                  >
+                    Jobs
+                  </Link>
+                </>
               )}
               <button
                 type="button"
@@ -148,14 +172,41 @@ export function Navbar() {
                 >
                   Profile
                 </Link>
+                {user.role === 'candidate' && (
+                  <>
+                    <Link
+                      to="/jobs"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname.startsWith('/jobs'))}
+                    >
+                      Jobs
+                    </Link>
+                    <Link
+                      to="/candidate/applications"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname === '/candidate/applications')}
+                    >
+                      Applications
+                    </Link>
+                  </>
+                )}
                 {user.role === 'recruiter' && (
-                  <Link
-                    to="/recruiter/company"
-                    onClick={() => setMobileOpen(false)}
-                    className={navLinkClass(location.pathname === '/recruiter/company')}
-                  >
-                    Company
-                  </Link>
+                  <>
+                    <Link
+                      to="/recruiter/company"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname === '/recruiter/company')}
+                    >
+                      Company
+                    </Link>
+                    <Link
+                      to="/recruiter/jobs"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname.startsWith('/recruiter/jobs'))}
+                    >
+                      Jobs
+                    </Link>
+                  </>
                 )}
                 <button
                   type="button"
