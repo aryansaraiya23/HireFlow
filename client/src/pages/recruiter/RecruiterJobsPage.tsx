@@ -8,6 +8,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -17,6 +18,7 @@ import {
   ApiClientError,
   closeJob,
   createJob,
+  deleteJob,
   fetchMyCompany,
   fetchMyCompanyJobs,
   publishJob,
@@ -46,12 +48,14 @@ export function RecruiterJobsPage() {
   const [salaryMin, setSalaryMin] = useState('');
   const [salaryMax, setSalaryMax] = useState('');
   const [salaryCurrency, setSalaryCurrency] = useState('INR');
+  const [totalVacancies, setTotalVacancies] = useState('1');
   const [skillsText, setSkillsText] = useState('');
 
   const [isSaving, setIsSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [transitioningJobId, setTransitioningJobId] = useState<string | null>(null);
+  const [confirmDeleteJob, setConfirmDeleteJob] = useState<CompanyJobItem | null>(null);
 
   const resetForm = () => {
     setEditingJob(null);
@@ -65,6 +69,7 @@ export function RecruiterJobsPage() {
     setSalaryMin('');
     setSalaryMax('');
     setSalaryCurrency('INR');
+    setTotalVacancies('1');
     setSkillsText('');
   };
 
@@ -80,6 +85,7 @@ export function RecruiterJobsPage() {
     setSalaryMin(job.salaryMin !== null ? String(job.salaryMin) : '');
     setSalaryMax(job.salaryMax !== null ? String(job.salaryMax) : '');
     setSalaryCurrency(job.salaryCurrency);
+    setTotalVacancies(String(job.totalVacancies));
     setSkillsText(job.skillsRequired.join(', '));
     setActionError(null);
     setActionSuccess(null);
@@ -128,6 +134,12 @@ export function RecruiterJobsPage() {
       return;
     }
 
+    const parsedVacancies = Number.parseInt(totalVacancies, 10);
+    if (Number.isNaN(parsedVacancies) || parsedVacancies < 1) {
+      setActionError('Total vacancies must be at least 1.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const payload = {
@@ -141,6 +153,7 @@ export function RecruiterJobsPage() {
         salaryMin: salaryMin.trim() ? Number.parseInt(salaryMin, 10) : null,
         salaryMax: salaryMax.trim() ? Number.parseInt(salaryMax, 10) : null,
         salaryCurrency: salaryCurrency.trim() || 'INR',
+        totalVacancies: parsedVacancies,
         skillsRequired,
       };
 
@@ -186,6 +199,24 @@ export function RecruiterJobsPage() {
       await loadWorkspace();
     } catch (err) {
       setActionError(err instanceof ApiClientError ? err.message : 'Unable to close job.');
+    } finally {
+      setTransitioningJobId(null);
+    }
+  };
+
+  const handleDeleteConfirmed = async () => {
+    if (!confirmDeleteJob) return;
+    setTransitioningJobId(confirmDeleteJob.id);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await deleteJob(confirmDeleteJob.id);
+      setActionSuccess(`Job "${confirmDeleteJob.title}" permanently deleted.`);
+      setConfirmDeleteJob(null);
+      await loadWorkspace();
+    } catch (err) {
+      setActionError(err instanceof ApiClientError ? err.message : 'Unable to delete job.');
+      setConfirmDeleteJob(null);
     } finally {
       setTransitioningJobId(null);
     }
@@ -363,7 +394,7 @@ export function RecruiterJobsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <label className="block text-sm font-medium text-slate-700">Salary Min</label>
                     <input
@@ -391,6 +422,19 @@ export function RecruiterJobsPage() {
                     <input
                       value={salaryCurrency}
                       onChange={(e) => setSalaryCurrency(e.target.value)}
+                      className="mt-1 block w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700">
+                      Total Vacancies*
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={totalVacancies}
+                      onChange={(e) => setTotalVacancies(e.target.value)}
                       className="mt-1 block w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
                     />
                   </div>
@@ -459,7 +503,10 @@ export function RecruiterJobsPage() {
                           >
                             {job.status}
                           </span>
-                          <span className="text-xs text-slate-500">{job.location}</span>
+                          <span className="text-xs text-slate-500">
+                            {job.location} · {job.totalVacancies} vacanc
+                            {job.totalVacancies === 1 ? 'y' : 'ies'}
+                          </span>
                         </div>
                         <h2 className="mt-2 text-lg font-bold text-slate-900">{job.title}</h2>
                         <p className="mt-1 line-clamp-2 text-sm text-slate-600">
@@ -510,11 +557,65 @@ export function RecruiterJobsPage() {
                             Close
                           </button>
                         )}
+
+                        {job.applicantCount === 0 && (
+                          <button
+                            type="button"
+                            disabled={transitioningJobId === job.id}
+                            onClick={() => setConfirmDeleteJob(job)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   </li>
                 ))}
               </ul>
+            )}
+
+            {confirmDeleteJob && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+              >
+                <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Delete &ldquo;{confirmDeleteJob.title}&rdquo;?
+                  </h2>
+                  {confirmDeleteJob.status === 'open' ? (
+                    <p className="mt-2 text-sm text-amber-800">
+                      Warning: This job is currently <strong>published/open</strong>. Deleting it
+                      will immediately remove it from the job board and candidates will no longer
+                      be able to apply.
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-600">
+                      This job has 0 applications and will be permanently deleted.
+                    </p>
+                  )}
+                  <div className="mt-5 flex justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteJob(null)}
+                      className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={transitioningJobId === confirmDeleteJob.id}
+                      onClick={() => void handleDeleteConfirmed()}
+                      className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      {transitioningJobId === confirmDeleteJob.id ? 'Deleting…' : 'Delete Job'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         )}

@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M6 — Jobs, Applications & Search  
-**Status:** M6 Complete & Verified (Stopped before M7)  
-**Last Updated:** 2026-12-17
+**Current Milestone:** M7 — Company Directory & Account/Job Management  
+**Status:** M7 Complete & Verified (Stopped before M8)  
+**Last Updated:** 2026-12-18
 
 ---
 
@@ -15,6 +15,14 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M7)
+- Added `users.token_version`, `users.deleted_at`, `companies.is_verified`, and `jobs.total_vacancies` (`CHECK >= 1`, backfilled to `1`) via Migration `0006_previous_miek.sql`, and refined `job_status` (`draft | open | closed`) and `applications.candidate_user_id` (`ON DELETE CASCADE`) via Migration `0007_grey_squadron_supreme.sql` (both inspected before applying to Neon).
+- Updated `verifyAccessToken` and `requireAuth` to verify `deletedAt === null` and `tokenVersion` against PostgreSQL on every authenticated request, immediately invalidating old JWTs upon account deletion.
+- Implemented transactional account deletion (`GET /api/auth/account/deletion-status`, `DELETE /api/auth/account`) enforcing password + `'DELETE'` confirmation: candidate deletion permanently deletes the candidate's profile, personal info, and applications while preserving jobs and other candidates' applications; recruiter deletion enforces last-admin transfer (or closes open jobs if sole active member) while preserving jobs and candidate applications.
+- Implemented authenticated Company Directory (`GET /api/companies`, `GET /api/companies/:companyIdOrSlug`) exposing only public company info, `open` jobs, and `active` recruiters (never emails, phones, or pending/rejected memberships).
+- Implemented race-safe `DELETE /api/jobs/:jobId` (`SELECT ... FOR UPDATE`, allowing permanent deletion of `draft`, `open`, or `closed` jobs with `0` applications and returning `409 JOB_HAS_APPLICATIONS` otherwise), plus `totalVacancies` validation/UI across `RecruiterJobsPage`, `JobsBoardPage`, `JobDetailPage`, `CompaniesDirectoryPage`, `CompanyDetailPage`, and `DeleteAccountModal`.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and 31/31 Vitest + Supertest integration tests across 5 test files (`auth.test.ts`, `profiles.test.ts`, `companies.test.ts`, `jobs_applications.test.ts`, `m7_directory_deletion_vacancies.test.ts`).
 
 ## Completed Work (M6)
 - Added `jobs` (`draft | open | closed`, nullable `created_by_user_id` with `ON DELETE SET NULL`, `ON DELETE RESTRICT` on `company_id`, PostgreSQL `CHECK` constraints for salary & experience bounds) and `applications` (`applied`, `ON DELETE RESTRICT`, unique `(job_id, candidate_user_id)` index) via Migration `0005_strong_silver_surfer.sql` (inspected before applying to Neon).

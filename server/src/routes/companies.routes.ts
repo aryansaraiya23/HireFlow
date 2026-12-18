@@ -1,10 +1,11 @@
-import { and, desc, eq, ilike, inArray, ne, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import {
   companies,
   companyMembers,
+  jobs,
   recruiterProfiles,
   users,
   type CompanyRow,
@@ -14,7 +15,7 @@ import { AppError } from '../middleware/errorHandler.js';
 
 export const companiesRouter = Router();
 
-companiesRouter.use(requireAuth, requireRole('recruiter'));
+companiesRouter.use(requireAuth);
 
 const uuidSchema = z.string().uuid('Invalid identifier.');
 
@@ -100,13 +101,96 @@ function serializeCompany(company: CompanyRow) {
     websiteUrl: company.websiteUrl,
     linkedinUrl: company.linkedinUrl,
     headquarters: company.headquarters,
+    isVerified: company.isVerified,
     createdAt: company.createdAt,
     updatedAt: company.updatedAt,
   };
 }
 
+const directoryQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  industry: z.string().trim().max(100).optional(),
+  location: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+// Authenticated Company Directory: browse & filter registered companies
+companiesRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = directoryQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid company search parameters.';
+      throw new AppError(firstIssue, 400, 'VALIDATION_ERROR');
+    }
+
+    const { q, industry, location, page, limit } = parsed.data;
+    const db = getDb();
+    const conditions: SQL[] = [];
+
+    if (q) {
+      const pattern = `%${q}%`;
+      conditions.push(or(ilike(companies.name, pattern), ilike(companies.description, pattern))!);
+    }
+    if (industry) {
+      conditions.push(ilike(companies.industry, `%${industry}%`));
+    }
+    if (location) {
+      conditions.push(ilike(companies.headquarters, `%${location}%`));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const offset = (page - 1) * limit;
+
+    const [{ total }] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(companies)
+      .where(whereClause);
+
+    const rows = await db
+      .select({
+        id: companies.id,
+        name: companies.name,
+        slug: companies.slug,
+        logoUrl: companies.logoUrl,
+        industry: companies.industry,
+        description: companies.description,
+        websiteUrl: companies.websiteUrl,
+        linkedinUrl: companies.linkedinUrl,
+        headquarters: companies.headquarters,
+        isVerified: companies.isVerified,
+        openJobsCount: sql<number>`count(CASE WHEN ${jobs.status} = 'open' THEN 1 END)::int`,
+      })
+      .from(companies)
+      .leftJoin(jobs, eq(companies.id, jobs.companyId))
+      .where(whereClause)
+      .groupBy(companies.id)
+      .orderBy(desc(sql`count(CASE WHEN ${jobs.status} = 'open' THEN 1 END)`), companies.name)
+      .limit(limit)
+      .offset(offset);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        companies: rows,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Search existing companies so recruiters can request to join
-companiesRouter.get('/search', async (req: Request, res: Response, next: NextFunction) => {
+companiesRouter.get(
+  '/search',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const db = getDb();
@@ -150,7 +234,10 @@ companiesRouter.get('/search', async (req: Request, res: Response, next: NextFun
 });
 
 // Get logged-in recruiter's company membership (and shared company only if status === 'active')
-companiesRouter.get('/me', async (req: Request, res: Response, next: NextFunction) => {
+companiesRouter.get(
+  '/me',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const db = getDb();
     const userId = req.user!.userId;
@@ -208,7 +295,10 @@ companiesRouter.get('/me', async (req: Request, res: Response, next: NextFunctio
 });
 
 // Create a new company and atomically assign creator as active admin
-companiesRouter.post('/', async (req: Request, res: Response, next: NextFunction) => {
+companiesRouter.post(
+  '/',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = companyInputSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -336,7 +426,10 @@ companiesRouter.post('/', async (req: Request, res: Response, next: NextFunction
 });
 
 // Request membership in an existing company (pending approval by an active company admin)
-companiesRouter.post('/:companyId/join', async (req: Request, res: Response, next: NextFunction) => {
+companiesRouter.post(
+  '/:companyId/join',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const idCheck = uuidSchema.safeParse(req.params.companyId);
     if (!idCheck.success) {
@@ -446,7 +539,10 @@ companiesRouter.post('/:companyId/join', async (req: Request, res: Response, nex
 });
 
 // Active company admin: update shared company profile
-companiesRouter.put('/:companyId', async (req: Request, res: Response, next: NextFunction) => {
+companiesRouter.put(
+  '/:companyId',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
   try {
     const idCheck = uuidSchema.safeParse(req.params.companyId);
     if (!idCheck.success) {
@@ -531,6 +627,7 @@ companiesRouter.put('/:companyId', async (req: Request, res: Response, next: Nex
 // Active company admin: list company members & pending requests
 companiesRouter.get(
   '/:companyId/members',
+  requireRole('recruiter'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idCheck = uuidSchema.safeParse(req.params.companyId);
@@ -594,6 +691,7 @@ companiesRouter.get(
 // Active company admin: approve or reject a pending membership request (concurrency-safe)
 companiesRouter.patch(
   '/:companyId/members/:memberId',
+  requireRole('recruiter'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyIdCheck = uuidSchema.safeParse(req.params.companyId);
@@ -688,6 +786,7 @@ companiesRouter.patch(
 // Active company admin: remove an active member from the company
 companiesRouter.delete(
   '/:companyId/members/:memberId',
+  requireRole('recruiter'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyIdCheck = uuidSchema.safeParse(req.params.companyId);
@@ -770,6 +869,82 @@ companiesRouter.delete(
         success: true,
         data: {
           removedMemberId: removedMember.id,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Authenticated Company Directory: public company detail + open jobs + active recruiters (no private info)
+companiesRouter.get(
+  '/:companyIdOrSlug',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawParam = typeof req.params.companyIdOrSlug === 'string' ? req.params.companyIdOrSlug.trim() : '';
+      if (!rawParam) {
+        throw new AppError('Company identifier is required.', 400, 'VALIDATION_ERROR');
+      }
+
+      const isUuid = uuidSchema.safeParse(rawParam).success;
+      const db = getDb();
+
+      const [company] = await db
+        .select()
+        .from(companies)
+        .where(isUuid ? eq(companies.id, rawParam) : eq(companies.slug, rawParam.toLowerCase()))
+        .limit(1);
+
+      if (!company) {
+        throw new AppError('Company not found.', 404, 'COMPANY_NOT_FOUND');
+      }
+
+      const openJobs = await db
+        .select({
+          id: jobs.id,
+          title: jobs.title,
+          location: jobs.location,
+          workMode: jobs.workMode,
+          employmentType: jobs.employmentType,
+          experienceMinYears: jobs.experienceMinYears,
+          experienceMaxYears: jobs.experienceMaxYears,
+          salaryMin: jobs.salaryMin,
+          salaryMax: jobs.salaryMax,
+          salaryCurrency: jobs.salaryCurrency,
+          totalVacancies: jobs.totalVacancies,
+          skillsRequired: jobs.skillsRequired,
+          publishedAt: jobs.publishedAt,
+        })
+        .from(jobs)
+        .where(and(eq(jobs.companyId, company.id), eq(jobs.status, 'open')))
+        .orderBy(desc(jobs.publishedAt), desc(jobs.createdAt));
+
+      const activeRecruiters = await db
+        .select({
+          fullName: users.fullName,
+          role: companyMembers.role,
+          designation: recruiterProfiles.designation,
+          linkedinUrl: recruiterProfiles.linkedinUrl,
+        })
+        .from(companyMembers)
+        .innerJoin(users, eq(companyMembers.userId, users.id))
+        .leftJoin(recruiterProfiles, eq(users.id, recruiterProfiles.userId))
+        .where(
+          and(
+            eq(companyMembers.companyId, company.id),
+            eq(companyMembers.status, 'active'),
+            isNull(users.deletedAt),
+          ),
+        )
+        .orderBy(companyMembers.role, users.fullName);
+
+      res.status(200).json({
+        success: true,
+        data: {
+          company: serializeCompany(company),
+          openJobs,
+          activeRecruiters,
         },
       });
     } catch (err) {

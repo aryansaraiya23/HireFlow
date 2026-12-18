@@ -10,6 +10,8 @@ import { RoleSelectPage } from './pages/auth/RoleSelectPage';
 import { CandidateApplicationsPage } from './pages/candidate/CandidateApplicationsPage';
 import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
 import { CandidateProfilePage } from './pages/candidate/CandidateProfilePage';
+import { CompaniesDirectoryPage } from './pages/companies/CompaniesDirectoryPage';
+import { CompanyDetailPage } from './pages/companies/CompanyDetailPage';
 import { JobDetailPage } from './pages/jobs/JobDetailPage';
 import { JobsBoardPage } from './pages/jobs/JobsBoardPage';
 import { LandingPage } from './pages/LandingPage';
@@ -88,6 +90,22 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['candidate']}>
                 <CandidateApplicationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/companies"
+            element={
+              <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+                <CompaniesDirectoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/companies/:companyIdOrSlug"
+            element={
+              <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+                <CompanyDetailPage />
               </ProtectedRoute>
             }
           />

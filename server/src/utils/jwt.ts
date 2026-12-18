@@ -9,6 +9,7 @@ export interface AuthTokenPayload {
   sub: string;
   email: string;
   role: UserRole;
+  tv: number;
 }
 
 export function signAccessToken(payload: AuthTokenPayload): string {
@@ -27,7 +28,8 @@ export function verifyAccessToken(token: string): AuthTokenPayload {
     decoded === null ||
     typeof decoded.sub !== 'string' ||
     typeof decoded.email !== 'string' ||
-    (decoded.role !== 'candidate' && decoded.role !== 'recruiter')
+    (decoded.role !== 'candidate' && decoded.role !== 'recruiter') ||
+    typeof decoded.tv !== 'number'
   ) {
     throw new jwt.JsonWebTokenError('Malformed token payload');
   }
@@ -35,6 +37,7 @@ export function verifyAccessToken(token: string): AuthTokenPayload {
     sub: decoded.sub,
     email: decoded.email,
     role: decoded.role,
+    tv: decoded.tv,
   };
 }
 

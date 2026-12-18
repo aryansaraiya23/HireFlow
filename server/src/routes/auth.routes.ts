@@ -1,9 +1,19 @@
 import argon2 from 'argon2';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { users, type UserRole, type UserRow } from '../db/schema.js';
+import {
+  applications,
+  candidateProfiles,
+  companies,
+  companyMembers,
+  jobs,
+  recruiterProfiles,
+  users,
+  type UserRole,
+  type UserRow,
+} from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import {
@@ -48,6 +58,7 @@ function issueSessionCookie(res: Response, user: UserRow): void {
     sub: user.id,
     email: user.email,
     role: user.role,
+    tv: user.tokenVersion,
   });
   res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
 }
@@ -143,7 +154,7 @@ authRouter.post('/login', async (req, res, next) => {
       .where(eq(users.email, normalizedEmail))
       .limit(1);
 
-    if (!user) {
+    if (!user || user.deletedAt !== null) {
       throw new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS');
     }
 
@@ -227,4 +238,225 @@ authRouter.get('/recruiter/check', requireAuth, requireRole('recruiter'), (req, 
       role: req.user!.role,
     },
   });
+});
+
+const deleteAccountSchema = z.object({
+  confirmation: z.literal('DELETE', {
+    message: 'Type DELETE to confirm account deletion.',
+  }),
+  password: z.string().min(1, 'Current password is required.'),
+  transferAdminToUserId: z.string().uuid('Invalid admin transfer target.').optional(),
+});
+
+// Check whether the authenticated user needs to transfer company admin ownership before deletion
+authRouter.get('/account/deletion-status', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.user!.userId;
+    const db = getDb();
+
+    if (req.user!.role !== 'recruiter') {
+      res.status(200).json({
+        success: true,
+        data: {
+          requiresAdminTransfer: false,
+          companyName: null,
+          eligibleAdmins: [],
+        },
+      });
+      return;
+    }
+
+    const [activeAdminMembership] = await db
+      .select({
+        companyId: companyMembers.companyId,
+        companyName: companies.name,
+      })
+      .from(companyMembers)
+      .innerJoin(companies, eq(companyMembers.companyId, companies.id))
+      .where(
+        and(
+          eq(companyMembers.userId, userId),
+          eq(companyMembers.role, 'admin'),
+          eq(companyMembers.status, 'active'),
+        ),
+      )
+      .limit(1);
+
+    if (!activeAdminMembership) {
+      res.status(200).json({
+        success: true,
+        data: {
+          requiresAdminTransfer: false,
+          companyName: null,
+          eligibleAdmins: [],
+        },
+      });
+      return;
+    }
+
+    const otherActiveMembers = await db
+      .select({
+        userId: companyMembers.userId,
+        role: companyMembers.role,
+        fullName: users.fullName,
+        email: users.email,
+        designation: recruiterProfiles.designation,
+      })
+      .from(companyMembers)
+      .innerJoin(users, eq(companyMembers.userId, users.id))
+      .leftJoin(recruiterProfiles, eq(users.id, recruiterProfiles.userId))
+      .where(
+        and(
+          eq(companyMembers.companyId, activeAdminMembership.companyId),
+          eq(companyMembers.status, 'active'),
+          ne(companyMembers.userId, userId),
+        ),
+      );
+
+    const hasOtherActiveAdmin = otherActiveMembers.some((m) => m.role === 'admin');
+    const requiresAdminTransfer = !hasOtherActiveAdmin && otherActiveMembers.length > 0;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        requiresAdminTransfer,
+        companyName: activeAdminMembership.companyName,
+        eligibleAdmins: requiresAdminTransfer ? otherActiveMembers : [],
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Transactional, history-preserving account soft-deletion
+authRouter.delete('/account', requireAuth, async (req, res, next) => {
+  try {
+    const parsed = deleteAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid account deletion request.';
+      throw new AppError(firstIssue, 400, 'VALIDATION_ERROR');
+    }
+
+    const { password, transferAdminToUserId } = parsed.data;
+    const userId = req.user!.userId;
+    const db = getDb();
+
+    await db.transaction(async (tx) => {
+      const [user] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update');
+
+      if (!user || user.deletedAt !== null) {
+        throw new AppError('Account not found or already deleted.', 401, 'UNAUTHORIZED');
+      }
+
+      const passwordValid = await argon2.verify(user.passwordHash, password);
+      if (!passwordValid) {
+        throw new AppError('Incorrect password.', 401, 'INVALID_CREDENTIALS');
+      }
+
+      if (user.role === 'candidate') {
+        // Permanently delete candidate's applications and profile while preserving jobs & other candidates
+        await tx.delete(applications).where(eq(applications.candidateUserId, userId));
+        await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
+      } else if (user.role === 'recruiter') {
+        const [activeMembership] = await tx
+          .select({
+            id: companyMembers.id,
+            companyId: companyMembers.companyId,
+            role: companyMembers.role,
+          })
+          .from(companyMembers)
+          .where(and(eq(companyMembers.userId, userId), eq(companyMembers.status, 'active')))
+          .limit(1);
+
+        if (activeMembership) {
+          const otherActiveMembers = await tx
+            .select({
+              id: companyMembers.id,
+              userId: companyMembers.userId,
+              role: companyMembers.role,
+            })
+            .from(companyMembers)
+            .where(
+              and(
+                eq(companyMembers.companyId, activeMembership.companyId),
+                eq(companyMembers.status, 'active'),
+                ne(companyMembers.userId, userId),
+              ),
+            );
+
+          if (otherActiveMembers.length > 0) {
+            const hasOtherAdmin = otherActiveMembers.some((m) => m.role === 'admin');
+            if (activeMembership.role === 'admin' && !hasOtherAdmin) {
+              if (!transferAdminToUserId) {
+                throw new AppError(
+                  'You are the last active admin. Transfer admin ownership to another active member before deleting your account.',
+                  409,
+                  'ADMIN_TRANSFER_REQUIRED',
+                );
+              }
+
+              const targetMember = otherActiveMembers.find(
+                (m) => m.userId === transferAdminToUserId,
+              );
+              if (!targetMember) {
+                throw new AppError(
+                  'Selected user is not an active member of your company.',
+                  400,
+                  'INVALID_TRANSFER_TARGET',
+                );
+              }
+
+              await tx
+                .update(companyMembers)
+                .set({ role: 'admin', updatedAt: new Date() })
+                .where(eq(companyMembers.id, targetMember.id));
+            }
+          } else {
+            // Sole active recruiter/admin: permanently delete company, all its jobs, and all applications to those jobs
+            const companyJobs = await tx
+              .select({ id: jobs.id })
+              .from(jobs)
+              .where(eq(jobs.companyId, activeMembership.companyId));
+            const jobIds = companyJobs.map((j) => j.id);
+
+            if (jobIds.length > 0) {
+              await tx.delete(applications).where(inArray(applications.jobId, jobIds));
+              await tx.delete(jobs).where(eq(jobs.companyId, activeMembership.companyId));
+            }
+
+            await tx
+              .delete(companyMembers)
+              .where(eq(companyMembers.companyId, activeMembership.companyId));
+            await tx.delete(companies).where(eq(companies.id, activeMembership.companyId));
+          }
+        }
+
+        // Remove any remaining memberships (e.g. pending/rejected) & personal recruiter profile
+        await tx.delete(companyMembers).where(eq(companyMembers.userId, userId));
+        await tx.delete(recruiterProfiles).where(eq(recruiterProfiles.userId, userId));
+        await tx
+          .update(jobs)
+          .set({ createdByUserId: null })
+          .where(eq(jobs.createdByUserId, userId));
+      }
+
+      // Permanently hard-delete the user row
+      await tx.delete(users).where(eq(users.id, userId));
+    });
+
+    res.clearCookie(AUTH_COOKIE_NAME, getClearAuthCookieOptions());
+    res.status(200).json({
+      success: true,
+      data: {
+        deleted: true,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
 });

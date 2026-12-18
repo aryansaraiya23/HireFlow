@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -48,6 +49,8 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   fullName: text('full_name').notNull(),
   role: userRoleEnum('role').notNull(),
+  tokenVersion: integer('token_version').notNull().default(1),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -112,6 +115,7 @@ export const companies = pgTable('companies', {
   websiteUrl: text('website_url'),
   linkedinUrl: text('linkedin_url'),
   headquarters: text('headquarters'),
+  isVerified: boolean('is_verified').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -175,6 +179,7 @@ export const jobs = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    totalVacancies: integer('total_vacancies').notNull().default(1),
     status: jobStatusEnum('status').notNull().default('draft'),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     closedAt: timestamp('closed_at', { withTimezone: true }),
@@ -193,6 +198,7 @@ export const jobs = pgTable(
       'jobs_salary_max_gte_min',
       sql`${table.salaryMin} IS NULL OR ${table.salaryMax} IS NULL OR ${table.salaryMax} >= ${table.salaryMin}`,
     ),
+    check('jobs_total_vacancies_min_one', sql`${table.totalVacancies} >= 1`),
     index('jobs_company_status_idx').on(table.companyId, table.status),
     index('jobs_status_created_idx').on(table.status, table.createdAt),
     index('jobs_work_mode_type_idx').on(table.workMode, table.employmentType),
@@ -208,7 +214,7 @@ export const applications = pgTable(
       .references(() => jobs.id, { onDelete: 'restrict' }),
     candidateUserId: uuid('candidate_user_id')
       .notNull()
-      .references(() => users.id, { onDelete: 'restrict' }),
+      .references(() => users.id, { onDelete: 'cascade' }),
     coverNote: text('cover_note'),
     resumeUrlSnapshot: text('resume_url_snapshot'),
     status: applicationStatusEnum('status').notNull().default('applied'),

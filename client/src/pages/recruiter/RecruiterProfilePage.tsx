@@ -10,9 +10,11 @@ import {
   Pencil,
   Phone,
   Save,
+  Trash2,
   User,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { DeleteAccountModal } from '../../components/auth/DeleteAccountModal';
 import { FormField } from '../../components/auth/FormField';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
@@ -51,6 +53,7 @@ export function RecruiterProfilePage() {
   const [linkedinUrl, setLinkedinUrl] = useState('');
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | null>>({});
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   const populateForm = (p: RecruiterProfile | null, fallbackName: string) => {
     setFullName(p?.fullName ?? fallbackName);
@@ -356,6 +359,31 @@ export function RecruiterProfilePage() {
             </div>
           </form>
         )}
+
+        <section className="mt-8 rounded-2xl border border-rose-200 bg-white p-6 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-rose-700">Danger Zone</h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Permanently deactivate your recruiter account. Active company admins with team
+                members will be prompted to transfer admin ownership first.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeleteModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete Account
+            </button>
+          </div>
+        </section>
+
+        <DeleteAccountModal
+          open={deleteModalOpen}
+          onClose={() => setDeleteModalOpen(false)}
+        />
       </main>
       <Footer />
     </div>

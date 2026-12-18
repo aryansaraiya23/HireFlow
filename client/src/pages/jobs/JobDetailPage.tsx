@@ -119,6 +119,9 @@ export function JobDetailPage() {
                       {job.experienceMaxYears !== null ? `–${job.experienceMaxYears}` : '+'} yrs
                       experience
                     </span>
+                    <span>
+                      {job.totalVacancies} vacanc{job.totalVacancies === 1 ? 'y' : 'ies'}
+                    </span>
                   </div>
                 </div>
 

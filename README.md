@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M6 (Jobs, Applications & Search) Complete — Company-owned `jobs` (`draft → open → closed`) and `applications` (`applied`), PostgreSQL CHECK & unique constraints, `SELECT ... FOR UPDATE` apply-vs-close concurrency protection, authenticated keyword/filter search, and responsive UI implemented and verified. Semantic search, messaging, and application status workflows are not yet implemented.
+> **Project Status:** M7 (Company Directory, Account/Job Deletion & Vacancy Count) Complete — Authenticated company directory, transactional account deletion (permanent deletion of candidate applications/profiles; history-preserving recruiter deletion with admin transfer) + JWT `tokenVersion` invalidation, race-safe job deletion, and `totalVacancies` (`>= 1`) implemented and verified. Semantic search, messaging, and application status workflows are not yet implemented.
 
 ---
 
@@ -83,6 +83,20 @@ Copy the example environment files before customizing local values:
    - `POST /api/auth/login` & `POST /api/auth/logout`
    - `GET /api/auth/me` (session restoration)
    - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
+
+### Company Directory, Account/Job Deletion & Vacancies (M7)
+- **Company Directory** (authenticated, public company info & active recruiters only):
+  - `GET /api/companies` — browse/search companies (`q`, `industry`, `location`, paginated)
+  - `GET /api/companies/:companyIdOrSlug` — company profile, open jobs, and active recruiters (no private emails/phones or pending/rejected members)
+- **Account Deletion** (transactional + JWT `tokenVersion` invalidation):
+  - `GET /api/auth/account/deletion-status` — checks whether recruiter must transfer company admin ownership
+  - `DELETE /api/auth/account` — requires `'DELETE'` confirmation + password verification; permanently deletes candidate profile & applications (preserving jobs/other candidates), while recruiter deletion preserves jobs & applications
+- **Job Deletion & Vacancies:**
+  - `totalVacancies` (`>= 1`, default `1`) on jobs
+  - `DELETE /api/jobs/:jobId` — race-safe permanent deletion (`SELECT ... FOR UPDATE`) of `draft`, `open`, or `closed` jobs only when `0` applications exist (`409 JOB_HAS_APPLICATIONS` otherwise; recruiters can close jobs with applications)
+- **Frontend Routes:**
+  - `/companies` & `/companies/:companyIdOrSlug` — Company Directory and Company Detail pages
+  - Danger Zone (`DeleteAccountModal`) on `/candidate/profile` and `/recruiter/profile`
 
 ### Jobs & Applications (M6)
 - **Recruiter Job Management** (requires active company membership):

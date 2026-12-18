@@ -67,6 +67,12 @@ export function Navbar() {
               {user.role === 'candidate' && (
                 <>
                   <Link
+                    to="/companies"
+                    className={navLinkClass(location.pathname.startsWith('/companies'))}
+                  >
+                    Companies
+                  </Link>
+                  <Link
                     to="/jobs"
                     className={navLinkClass(location.pathname.startsWith('/jobs'))}
                   >
@@ -174,6 +180,13 @@ export function Navbar() {
                 </Link>
                 {user.role === 'candidate' && (
                   <>
+                    <Link
+                      to="/companies"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname.startsWith('/companies'))}
+                    >
+                      Companies
+                    </Link>
                     <Link
                       to="/jobs"
                       onClick={() => setMobileOpen(false)}

@@ -365,6 +365,7 @@ export interface JobInputPayload {
   salaryMin?: number | null;
   salaryMax?: number | null;
   salaryCurrency?: string;
+  totalVacancies: number;
   skillsRequired: string[];
 }
 
@@ -382,6 +383,7 @@ export interface CompanyJobItem {
   salaryMin: number | null;
   salaryMax: number | null;
   salaryCurrency: string;
+  totalVacancies: number;
   skillsRequired: string[];
   status: JobStatus;
   publishedAt: string | null;
@@ -403,6 +405,7 @@ export interface JobSearchItem {
   salaryMin: number | null;
   salaryMax: number | null;
   salaryCurrency: string;
+  totalVacancies: number;
   skillsRequired: string[];
   status: JobStatus;
   publishedAt: string | null;
@@ -414,6 +417,7 @@ export interface JobSearchItem {
     industry: string;
     logoUrl: string | null;
     headquarters: string | null;
+    isVerified?: boolean;
   };
 }
 
@@ -555,4 +559,106 @@ export function applyToJob(
 
 export function fetchMyApplications(): Promise<{ applications: CandidateApplicationItem[] }> {
   return apiRequest('/applications/me');
+}
+
+export function deleteJob(jobId: string): Promise<{ deletedJobId: string }> {
+  return apiRequest(`/jobs/${jobId}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface CompanyDirectoryItem {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  industry: string;
+  description: string;
+  websiteUrl: string | null;
+  linkedinUrl: string | null;
+  headquarters: string | null;
+  isVerified: boolean;
+  openJobsCount: number;
+}
+
+export interface ActiveRecruiterPublic {
+  fullName: string;
+  role: CompanyMemberRole;
+  designation: string | null;
+  linkedinUrl: string | null;
+}
+
+export interface CompanyDirectoryDetail {
+  company: Company & { isVerified: boolean };
+  openJobs: Array<{
+    id: string;
+    title: string;
+    location: string;
+    workMode: WorkMode;
+    employmentType: EmploymentType;
+    experienceMinYears: number;
+    experienceMaxYears: number | null;
+    salaryMin: number | null;
+    salaryMax: number | null;
+    salaryCurrency: string;
+    totalVacancies: number;
+    skillsRequired: string[];
+    publishedAt: string | null;
+  }>;
+  activeRecruiters: ActiveRecruiterPublic[];
+}
+
+export function browseCompanies(params: {
+  q?: string;
+  industry?: string;
+  location?: string;
+  page?: number;
+  limit?: number;
+} = {}): Promise<{
+  companies: CompanyDirectoryItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.industry?.trim()) qs.set('industry', params.industry.trim());
+  if (params.location?.trim()) qs.set('location', params.location.trim());
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return apiRequest(`/companies${query ? `?${query}` : ''}`);
+}
+
+export function fetchCompanyDirectoryDetail(
+  companyIdOrSlug: string,
+): Promise<CompanyDirectoryDetail> {
+  return apiRequest(`/companies/${encodeURIComponent(companyIdOrSlug)}`);
+}
+
+export interface EligibleAdminTarget {
+  userId: string;
+  role: CompanyMemberRole;
+  fullName: string;
+  email: string;
+  designation: string | null;
+}
+
+export interface AccountDeletionStatus {
+  requiresAdminTransfer: boolean;
+  companyName: string | null;
+  eligibleAdmins: EligibleAdminTarget[];
+}
+
+export function fetchAccountDeletionStatus(): Promise<AccountDeletionStatus> {
+  return apiRequest('/auth/account/deletion-status');
+}
+
+export function deleteAccount(payload: {
+  confirmation: 'DELETE';
+  password: string;
+  transferAdminToUserId?: string;
+}): Promise<{ deleted: boolean }> {
+  return apiRequest('/auth/account', {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  });
 }

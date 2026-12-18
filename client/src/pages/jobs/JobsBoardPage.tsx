@@ -231,6 +231,9 @@ export function JobsBoardPage() {
                         {job.experienceMaxYears !== null ? `–${job.experienceMaxYears}` : '+'} yrs
                         exp
                       </span>
+                      <span>
+                        {job.totalVacancies} vacanc{job.totalVacancies === 1 ? 'y' : 'ies'}
+                      </span>
                       {job.salaryMin !== null && (
                         <span>
                           {job.salaryCurrency} {job.salaryMin.toLocaleString()}

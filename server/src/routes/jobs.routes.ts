@@ -37,6 +37,12 @@ const jobInputSchema = z
     salaryMin: z.coerce.number().int().min(0, 'Minimum salary cannot be negative.').nullable().optional().default(null),
     salaryMax: z.coerce.number().int().min(0, 'Maximum salary cannot be negative.').nullable().optional().default(null),
     salaryCurrency: z.string().trim().min(3).max(10).default('INR'),
+    totalVacancies: z.coerce
+      .number()
+      .int()
+      .min(1, 'Total vacancies must be at least 1.')
+      .max(10000)
+      .default(1),
     skillsRequired: z
       .array(z.string().trim().min(1).max(60))
       .transform((items) => Array.from(new Set(items.map((s) => s.trim()).filter(Boolean))))
@@ -119,6 +125,7 @@ jobsRouter.get(
           salaryMax: jobs.salaryMax,
           salaryCurrency: jobs.salaryCurrency,
           skillsRequired: jobs.skillsRequired,
+          totalVacancies: jobs.totalVacancies,
           status: jobs.status,
           publishedAt: jobs.publishedAt,
           closedAt: jobs.closedAt,
@@ -174,6 +181,7 @@ jobsRouter.post(
           salaryMax: data.salaryMax,
           salaryCurrency: data.salaryCurrency,
           skillsRequired: data.skillsRequired,
+          totalVacancies: data.totalVacancies,
           status: 'draft',
         })
         .returning();
@@ -240,6 +248,7 @@ jobsRouter.put(
           salaryMax: data.salaryMax,
           salaryCurrency: data.salaryCurrency,
           skillsRequired: data.skillsRequired,
+          totalVacancies: data.totalVacancies,
           updatedAt: new Date(),
         })
         .where(and(eq(jobs.id, jobId), eq(jobs.companyId, membership.companyId)))
@@ -374,6 +383,64 @@ jobsRouter.patch(
       res.status(200).json({
         success: true,
         data: { job: closed },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Recruiter: permanently delete job ONLY if it has zero applications (race-safe via FOR UPDATE)
+jobsRouter.delete(
+  '/:jobId',
+  requireRole('recruiter'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const idCheck = uuidSchema.safeParse(req.params.jobId);
+      if (!idCheck.success) {
+        throw new AppError('Invalid job ID.', 400, 'VALIDATION_ERROR');
+      }
+
+      const membership = await getActiveCompanyMembership(req.user!.userId);
+      const jobId = idCheck.data;
+      const db = getDb();
+
+      await db.transaction(async (tx) => {
+        // Lock the job row so concurrent applications cannot be inserted while deleting
+        const [lockedJob] = await tx
+          .select({ id: jobs.id, companyId: jobs.companyId })
+          .from(jobs)
+          .where(eq(jobs.id, jobId))
+          .for('update');
+
+        if (!lockedJob) {
+          throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
+        }
+        if (lockedJob.companyId !== membership.companyId) {
+          throw new AppError('You do not have permission to delete this job.', 403, 'FORBIDDEN');
+        }
+
+        const [{ appCount }] = await tx
+          .select({ appCount: sql<number>`count(*)::int` })
+          .from(applications)
+          .where(eq(applications.jobId, jobId));
+
+        if (appCount > 0) {
+          throw new AppError(
+            'Cannot permanently delete a job with existing applications. Close or archive it instead.',
+            409,
+            'JOB_HAS_APPLICATIONS',
+          );
+        }
+
+        await tx
+          .delete(jobs)
+          .where(and(eq(jobs.id, jobId), eq(jobs.companyId, membership.companyId)));
+      });
+
+      res.status(200).json({
+        success: true,
+        data: { deletedJobId: jobId },
       });
     } catch (err) {
       next(err);
@@ -525,6 +592,7 @@ jobsRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
         salaryMax: jobs.salaryMax,
         salaryCurrency: jobs.salaryCurrency,
         skillsRequired: jobs.skillsRequired,
+        totalVacancies: jobs.totalVacancies,
         status: jobs.status,
         publishedAt: jobs.publishedAt,
         createdAt: jobs.createdAt,
@@ -535,6 +603,7 @@ jobsRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
           industry: companies.industry,
           logoUrl: companies.logoUrl,
           headquarters: companies.headquarters,
+          isVerified: companies.isVerified,
         },
       })
       .from(jobs)
@@ -587,6 +656,7 @@ jobsRouter.get('/:jobId', async (req: Request, res: Response, next: NextFunction
         salaryMax: jobs.salaryMax,
         salaryCurrency: jobs.salaryCurrency,
         skillsRequired: jobs.skillsRequired,
+        totalVacancies: jobs.totalVacancies,
         status: jobs.status,
         publishedAt: jobs.publishedAt,
         closedAt: jobs.closedAt,
@@ -601,6 +671,7 @@ jobsRouter.get('/:jobId', async (req: Request, res: Response, next: NextFunction
           linkedinUrl: companies.linkedinUrl,
           logoUrl: companies.logoUrl,
           headquarters: companies.headquarters,
+          isVerified: companies.isVerified,
         },
       })
       .from(jobs)
