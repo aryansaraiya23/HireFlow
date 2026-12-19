@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
+import { SocketProvider } from './context/SocketContext';
 import { CandidateLoginPage } from './pages/auth/CandidateLoginPage';
 import { CandidateSignupPage } from './pages/auth/CandidateSignupPage';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
@@ -15,6 +16,7 @@ import { CompanyDetailPage } from './pages/companies/CompanyDetailPage';
 import { JobDetailPage } from './pages/jobs/JobDetailPage';
 import { JobsBoardPage } from './pages/jobs/JobsBoardPage';
 import { LandingPage } from './pages/LandingPage';
+import { MessagesPage } from './pages/messages/MessagesPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { JobApplicantsPage } from './pages/recruiter/JobApplicantsPage';
 import { RecruiterCompanyPage } from './pages/recruiter/RecruiterCompanyPage';
@@ -26,7 +28,8 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Routes>
+        <SocketProvider>
+          <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route
             path="/auth"
@@ -165,8 +168,17 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/messages"
+            element={
+              <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+                <MessagesPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        </SocketProvider>
       </AuthProvider>
     </BrowserRouter>
   );

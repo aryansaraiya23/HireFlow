@@ -41,6 +41,41 @@ export function verifyAccessToken(token: string): AuthTokenPayload {
   };
 }
 
+export interface SocketTokenPayload {
+  sub: string;
+  role: UserRole;
+  tv: number;
+  purpose: 'socket';
+}
+
+export function signSocketToken(payload: Omit<SocketTokenPayload, 'purpose'>): string {
+  const secret = getJwtSecret();
+  return jwt.sign({ ...payload, purpose: 'socket' }, secret, {
+    expiresIn: '60s',
+  });
+}
+
+export function verifySocketToken(token: string): SocketTokenPayload {
+  const secret = getJwtSecret();
+  const decoded = jwt.verify(token, secret);
+  if (
+    typeof decoded !== 'object' ||
+    decoded === null ||
+    typeof decoded.sub !== 'string' ||
+    (decoded.role !== 'candidate' && decoded.role !== 'recruiter') ||
+    typeof decoded.tv !== 'number' ||
+    decoded.purpose !== 'socket'
+  ) {
+    throw new jwt.JsonWebTokenError('Malformed socket token payload');
+  }
+  return {
+    sub: decoded.sub,
+    role: decoded.role,
+    tv: decoded.tv,
+    purpose: 'socket',
+  };
+}
+
 export function getAuthCookieOptions(): CookieOptions {
   return {
     httpOnly: true,

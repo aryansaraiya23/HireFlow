@@ -11,6 +11,7 @@ import {
   Linkedin,
   Loader2,
   MapPin,
+  MessageSquare,
   Pencil,
   Plus,
   Save,
@@ -21,7 +22,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FormField } from '../../components/auth/FormField';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
@@ -29,6 +30,8 @@ import { useAuth } from '../../context/AuthContext';
 import {
   ApiClientError,
   createCompany,
+  createOrGetConversation,
+  fetchCompanyColleagues,
   fetchCompanyMembers,
   fetchMyCompany,
   joinCompany,
@@ -37,6 +40,7 @@ import {
   searchCompanies,
   updateCompany,
   type Company,
+  type CompanyColleague,
   type CompanyMemberItem,
   type CompanyMembership,
   type CompanySearchItem,
@@ -45,12 +49,15 @@ import { validateMinLength, validateOptionalUrl, validateRequired } from '../../
 
 export function RecruiterCompanyPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isSetupPrompt = searchParams.get('setup') === '1';
 
   const [membership, setMembership] = useState<CompanyMembership | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [members, setMembers] = useState<CompanyMemberItem[]>([]);
+  const [colleagues, setColleagues] = useState<CompanyColleague[]>([]);
+  const [messagingColleagueId, setMessagingColleagueId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -96,10 +103,15 @@ export function RecruiterCompanyPage() {
       setCompany(res.company);
       populateCompanyForm(res.company);
 
-      if (res.membership?.status === 'active' && res.membership.role === 'admin' && res.company) {
-        const membersRes = await fetchCompanyMembers(res.company.id);
-        setMembers(membersRes.members);
+      if (res.membership?.status === 'active' && res.company) {
+        const colsRes = await fetchCompanyColleagues().catch(() => ({ colleagues: [] }));
+        setColleagues(colsRes.colleagues);
+        if (res.membership.role === 'admin') {
+          const membersRes = await fetchCompanyMembers(res.company.id);
+          setMembers(membersRes.members);
+        }
       } else {
+        setColleagues([]);
         setMembers([]);
       }
     } catch (err) {
@@ -776,6 +788,79 @@ export function RecruiterCompanyPage() {
                       </a>
                     )}
                   </div>
+                )}
+              </section>
+
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-slate-900">
+                    <MessageSquare className="h-5 w-5 text-emerald-600" />
+                    <h2 className="text-lg font-bold">Active Colleagues &amp; Internal Chat</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/messages')}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Open Messages
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Start private internal conversations with active recruiters at {company.name}.
+                </p>
+
+                {colleagues.length === 0 ? (
+                  <p className="mt-4 text-xs text-slate-500">
+                    No other active recruiters in {company.name} yet.
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200">
+                    {colleagues.map((col) => (
+                      <li
+                        key={col.userId}
+                        className="flex flex-wrap items-center justify-between gap-3 p-4"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">{col.fullName}</p>
+                          <p className="text-xs text-slate-500">
+                            {col.designation ?? 'Recruiter'} ·{' '}
+                            <span className="capitalize">{col.role}</span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={messagingColleagueId === col.userId}
+                          onClick={async () => {
+                            setMessagingColleagueId(col.userId);
+                            setActionError(null);
+                            try {
+                              const res = await createOrGetConversation({
+                                type: 'recruiter_internal',
+                                recipientUserId: col.userId,
+                              });
+                              navigate(`/messages?conversationId=${res.conversation.id}`);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to start internal conversation.',
+                              );
+                            } finally {
+                              setMessagingColleagueId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {messagingColleagueId === col.userId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <MessageSquare className="h-3.5 w-3.5" />
+                          )}
+                          Message
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </section>
 

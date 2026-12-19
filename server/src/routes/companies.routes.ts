@@ -12,6 +12,7 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { evictUserFromCompanyInternalConversations } from '../socket.js';
 
 export const companiesRouter = Router();
 
@@ -865,6 +866,8 @@ companiesRouter.delete(
         return deleted;
       });
 
+      await evictUserFromCompanyInternalConversations(removedMember.userId, companyId);
+
       res.status(200).json({
         success: true,
         data: {
@@ -922,6 +925,7 @@ companiesRouter.get(
 
       const activeRecruiters = await db
         .select({
+          userId: users.id,
           fullName: users.fullName,
           role: companyMembers.role,
           designation: recruiterProfiles.designation,

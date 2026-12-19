@@ -154,6 +154,15 @@ export const employmentTypeEnum = pgEnum('employment_type', [
 ]);
 export const workModeEnum = pgEnum('work_mode', ['onsite', 'remote', 'hybrid']);
 export const applicationStatusEnum = pgEnum('application_status', ['applied']);
+export const conversationTypeEnum = pgEnum('conversation_type', [
+  'candidate_recruiter',
+  'recruiter_internal',
+]);
+export const notificationTypeEnum = pgEnum('notification_type', [
+  'new_message',
+  'application_update',
+  'system',
+]);
 
 export const jobs = pgTable(
   'jobs',
@@ -229,6 +238,107 @@ export const applications = pgTable(
   ],
 );
 
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    type: conversationTypeEnum('type').notNull(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    participantPairKey: text('participant_pair_key').notNull(),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('conversations_type_pair_uidx').on(table.type, table.participantPairKey),
+    index('conversations_company_id_idx').on(table.companyId),
+    index('conversations_last_message_idx').on(table.lastMessageAt),
+  ],
+);
+
+export const conversationApplications = pgTable(
+  'conversation_applications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    linkedAt: timestamp('linked_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('conversation_applications_conv_app_uidx').on(
+      table.conversationId,
+      table.applicationId,
+    ),
+    index('conversation_applications_conv_idx').on(table.conversationId),
+    index('conversation_applications_app_idx').on(table.applicationId),
+  ],
+);
+
+export const conversationParticipants = pgTable(
+  'conversation_participants',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    lastReadAt: timestamp('last_read_at', { withTimezone: true }),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('conversation_participants_conv_user_uidx').on(table.conversationId, table.userId),
+    index('conversation_participants_user_id_idx').on(table.userId),
+  ],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    senderId: uuid('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('messages_conversation_created_idx').on(table.conversationId, table.createdAt),
+    index('messages_sender_id_idx').on(table.senderId),
+  ],
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: notificationTypeEnum('type').notNull().default('new_message'),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    linkPath: text('link_path'),
+    referenceId: uuid('reference_id'),
+    isRead: boolean('is_read').notNull().default(false),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('notifications_user_read_created_idx').on(table.userId, table.isRead, table.createdAt),
+  ],
+);
+
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
 export type CompanyMemberRole = (typeof companyMemberRoleEnum.enumValues)[number];
 export type CompanyMemberStatus = (typeof companyMemberStatusEnum.enumValues)[number];
@@ -236,6 +346,8 @@ export type JobStatus = (typeof jobStatusEnum.enumValues)[number];
 export type EmploymentType = (typeof employmentTypeEnum.enumValues)[number];
 export type WorkMode = (typeof workModeEnum.enumValues)[number];
 export type ApplicationStatus = (typeof applicationStatusEnum.enumValues)[number];
+export type ConversationType = (typeof conversationTypeEnum.enumValues)[number];
+export type NotificationType = (typeof notificationTypeEnum.enumValues)[number];
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type CandidateProfileRow = typeof candidateProfiles.$inferSelect;
@@ -250,5 +362,15 @@ export type JobRow = typeof jobs.$inferSelect;
 export type NewJobRow = typeof jobs.$inferInsert;
 export type ApplicationRow = typeof applications.$inferSelect;
 export type NewApplicationRow = typeof applications.$inferInsert;
+export type ConversationRow = typeof conversations.$inferSelect;
+export type NewConversationRow = typeof conversations.$inferInsert;
+export type ConversationApplicationRow = typeof conversationApplications.$inferSelect;
+export type NewConversationApplicationRow = typeof conversationApplications.$inferInsert;
+export type ConversationParticipantRow = typeof conversationParticipants.$inferSelect;
+export type NewConversationParticipantRow = typeof conversationParticipants.$inferInsert;
+export type MessageRow = typeof messages.$inferSelect;
+export type NewMessageRow = typeof messages.$inferInsert;
+export type NotificationRow = typeof notifications.$inferSelect;
+export type NewNotificationRow = typeof notifications.$inferInsert;
 export type SystemMetadataRow = typeof systemMetadata.$inferSelect;
 export type NewSystemMetadataRow = typeof systemMetadata.$inferInsert;

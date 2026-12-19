@@ -9,18 +9,28 @@ import {
   Linkedin,
   Loader2,
   MapPin,
+  MessageSquare,
   Users,
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
-import { fetchCompanyDirectoryDetail, type CompanyDirectoryDetail } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import {
+  createOrGetConversation,
+  fetchCompanyDirectoryDetail,
+  type CompanyDirectoryDetail,
+} from '../../lib/api';
 
 export function CompanyDetailPage() {
   const { companyIdOrSlug } = useParams<{ companyIdOrSlug: string }>();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [detail, setDetail] = useState<CompanyDirectoryDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [messagingUserId, setMessagingUserId] = useState<string | null>(null);
+  const [messageError, setMessageError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!companyIdOrSlug) return;
@@ -177,33 +187,78 @@ export function CompanyDetailPage() {
                 </h2>
               </div>
 
+              {messageError && (
+                <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {messageError}
+                </div>
+              )}
+
               {detail.activeRecruiters.length === 0 ? (
                 <p className="mt-3 text-sm text-slate-500">No active recruiters listed.</p>
               ) : (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {detail.activeRecruiters.map((rec, idx) => (
+                  {detail.activeRecruiters.map((rec) => (
                     <div
-                      key={`${rec.fullName}-${idx}`}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                      key={rec.userId}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
                     >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">{rec.fullName}</p>
-                        <p className="text-xs text-slate-600">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {rec.fullName}
+                        </p>
+                        <p className="truncate text-xs text-slate-600">
                           {rec.designation ?? 'Recruiter'} ·{' '}
                           <span className="capitalize">{rec.role}</span>
                         </p>
                       </div>
-                      {rec.linkedinUrl && (
-                        <a
-                          href={rec.linkedinUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`${rec.fullName} LinkedIn`}
-                          className="rounded-lg border border-slate-200 bg-white p-2 text-indigo-600 hover:bg-slate-100"
-                        >
-                          <Linkedin className="h-4 w-4" />
-                        </a>
-                      )}
+                      <div className="flex shrink-0 items-center gap-2">
+                        {user?.role === 'candidate' && (
+                          <button
+                            type="button"
+                            disabled={messagingUserId === rec.userId}
+                            onClick={async () => {
+                              if (!detail) return;
+                              setMessagingUserId(rec.userId);
+                              setMessageError(null);
+                              try {
+                                const res = await createOrGetConversation({
+                                  type: 'candidate_recruiter',
+                                  recipientUserId: rec.userId,
+                                  companyId: detail.company.id,
+                                });
+                                navigate(`/messages?conversationId=${res.conversation.id}`);
+                              } catch (err) {
+                                setMessageError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to start conversation.',
+                                );
+                              } finally {
+                                setMessagingUserId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            {messagingUserId === rec.userId ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <MessageSquare className="h-3.5 w-3.5" />
+                            )}
+                            Message
+                          </button>
+                        )}
+                        {rec.linkedinUrl && (
+                          <a
+                            href={rec.linkedinUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`${rec.fullName} LinkedIn`}
+                            className="rounded-lg border border-slate-200 bg-white p-2 text-indigo-600 hover:bg-slate-100"
+                          >
+                            <Linkedin className="h-4 w-4" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -582,6 +582,7 @@ export interface CompanyDirectoryItem {
 }
 
 export interface ActiveRecruiterPublic {
+  userId: string;
   fullName: string;
   role: CompanyMemberRole;
   designation: string | null;
@@ -660,5 +661,193 @@ export function deleteAccount(payload: {
   return apiRequest('/auth/account', {
     method: 'DELETE',
     body: JSON.stringify(payload),
+  });
+}
+
+// --- M8 Messaging & Notifications ---
+
+export type ConversationType = 'candidate_recruiter' | 'recruiter_internal';
+
+export interface ConversationParticipantSummary {
+  id: string;
+  fullName: string;
+  role: AuthRole;
+  designation: string | null;
+  location?: string | null;
+}
+
+export interface ConversationApplicationContext {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  linkedAt?: string;
+}
+
+export interface ConversationLastMessage {
+  id: string;
+  senderId: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  type: ConversationType;
+  companyId: string;
+  companyName: string | null;
+  companySlug: string | null;
+  applications: ConversationApplicationContext[];
+  application: ConversationApplicationContext | null;
+  otherParticipant: ConversationParticipantSummary | null;
+  lastMessage: ConversationLastMessage | null;
+  unreadCount: number;
+  lastMessageAt: string | null;
+  lastReadAt: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface CompanyColleague {
+  userId: string;
+  fullName: string;
+  role: CompanyMemberRole;
+  designation: string | null;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: 'new_message' | string;
+  title: string;
+  body: string;
+  linkPath: string | null;
+  referenceId: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export function fetchSocketToken(): Promise<{ token: string; expiresInSeconds: number }> {
+  return apiRequest('/auth/socket-token', {
+    method: 'POST',
+  });
+}
+
+export function fetchConversations(): Promise<{ conversations: ConversationSummary[] }> {
+  return apiRequest('/conversations');
+}
+
+export function createOrGetConversation(payload: {
+  type: ConversationType;
+  recipientUserId: string;
+  companyId?: string;
+  applicationId?: string;
+}): Promise<{
+  conversation: {
+    id: string;
+    type: ConversationType;
+    companyId: string;
+    applicationIds: string[];
+  };
+  created: boolean;
+}> {
+  return apiRequest('/conversations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchCompanyColleagues(): Promise<{
+  companyId: string;
+  colleagues: CompanyColleague[];
+}> {
+  return apiRequest('/conversations/company-colleagues');
+}
+
+export function fetchConversationMessages(
+  conversationId: string,
+  page = 1,
+  limit = 30,
+): Promise<{
+  messages: ChatMessage[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  return apiRequest(`/conversations/${conversationId}/messages?page=${page}&limit=${limit}`);
+}
+
+export function sendConversationMessage(
+  conversationId: string,
+  body: string,
+): Promise<{ message: ChatMessage }> {
+  return apiRequest(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+}
+
+export function markConversationRead(
+  conversationId: string,
+): Promise<{ conversationId: string; lastReadAt: string; unreadCount: number }> {
+  return apiRequest(`/conversations/${conversationId}/read`, {
+    method: 'PATCH',
+  });
+}
+
+export function fetchNotifications(params: {
+  unreadOnly?: boolean;
+  page?: number;
+  limit?: number;
+} = {}): Promise<{
+  notifications: AppNotification[];
+  unreadCount: number;
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  const qs = new URLSearchParams();
+  if (params.unreadOnly) qs.set('unreadOnly', 'true');
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return apiRequest(`/notifications${query ? `?${query}` : ''}`);
+}
+
+export function markNotificationRead(
+  notificationId: string,
+): Promise<{ notification: AppNotification }> {
+  return apiRequest(`/notifications/${notificationId}/read`, {
+    method: 'PATCH',
+  });
+}
+
+export function markAllNotificationsRead(): Promise<{
+  markedCount: number;
+  unreadCount: number;
+}> {
+  return apiRequest('/notifications/read-all', {
+    method: 'PATCH',
+  });
+}
+
+export function deleteNotification(notificationId: string): Promise<{
+  deletedId: string;
+  unreadCount: number;
+}> {
+  return apiRequest(`/notifications/${notificationId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function deleteAllNotifications(): Promise<{
+  deletedCount: number;
+  unreadCount: number;
+}> {
+  return apiRequest('/notifications', {
+    method: 'DELETE',
   });
 }

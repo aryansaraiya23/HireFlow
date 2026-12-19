@@ -8,6 +8,8 @@ import {
   candidateProfiles,
   companies,
   companyMembers,
+  conversationParticipants,
+  conversations,
   jobs,
   recruiterProfiles,
   users,
@@ -16,11 +18,13 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { disconnectUserSockets, evictConversationRooms } from '../socket.js';
 import {
   AUTH_COOKIE_NAME,
   getAuthCookieOptions,
   getClearAuthCookieOptions,
   signAccessToken,
+  signSocketToken,
 } from '../utils/jwt.js';
 
 export const authRouter = Router();
@@ -194,6 +198,22 @@ authRouter.post('/logout', (_req, res) => {
   });
 });
 
+// Short-lived (60s) signed token for Socket.IO handshake (never exposes the HTTP-only REST cookie)
+authRouter.post('/socket-token', requireAuth, (req, res) => {
+  const token = signSocketToken({
+    sub: req.user!.userId,
+    role: req.user!.role,
+    tv: req.user!.tokenVersion,
+  });
+  res.status(200).json({
+    success: true,
+    data: {
+      token,
+      expiresInSeconds: 60,
+    },
+  });
+});
+
 authRouter.get('/me', requireAuth, async (req, res, next) => {
   try {
     const db = getDb();
@@ -342,7 +362,8 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
     const userId = req.user!.userId;
     const db = getDb();
 
-    await db.transaction(async (tx) => {
+    const deletedConversationIds = await db.transaction(async (tx) => {
+      const removedConvIds = new Set<string>();
       const [user] = await tx
         .select()
         .from(users)
@@ -359,7 +380,16 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
       }
 
       if (user.role === 'candidate') {
-        // Permanently delete candidate's applications and profile while preserving jobs & other candidates
+        // Delete conversations the candidate participated in, applications, and profile
+        const candConvs = await tx
+          .select({ conversationId: conversationParticipants.conversationId })
+          .from(conversationParticipants)
+          .where(eq(conversationParticipants.userId, userId));
+        const convIds = candConvs.map((c) => c.conversationId);
+        for (const cid of convIds) removedConvIds.add(cid);
+        if (convIds.length > 0) {
+          await tx.delete(conversations).where(inArray(conversations.id, convIds));
+        }
         await tx.delete(applications).where(eq(applications.candidateUserId, userId));
         await tx.delete(candidateProfiles).where(eq(candidateProfiles.userId, userId));
       } else if (user.role === 'recruiter') {
@@ -417,7 +447,13 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
                 .where(eq(companyMembers.id, targetMember.id));
             }
           } else {
-            // Sole active recruiter/admin: permanently delete company, all its jobs, and all applications to those jobs
+            // Sole active recruiter/admin: permanently delete company, all its jobs, conversations, and applications
+            const companyConvs = await tx
+              .select({ id: conversations.id })
+              .from(conversations)
+              .where(eq(conversations.companyId, activeMembership.companyId));
+            for (const c of companyConvs) removedConvIds.add(c.id);
+
             const companyJobs = await tx
               .select({ id: jobs.id })
               .from(jobs)
@@ -436,6 +472,17 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
           }
         }
 
+        // Also clean up any conversations the recruiter participated in
+        const recConvs = await tx
+          .select({ conversationId: conversationParticipants.conversationId })
+          .from(conversationParticipants)
+          .where(eq(conversationParticipants.userId, userId));
+        const recConvIds = recConvs.map((c) => c.conversationId);
+        for (const cid of recConvIds) removedConvIds.add(cid);
+        if (recConvIds.length > 0) {
+          await tx.delete(conversations).where(inArray(conversations.id, recConvIds));
+        }
+
         // Remove any remaining memberships (e.g. pending/rejected) & personal recruiter profile
         await tx.delete(companyMembers).where(eq(companyMembers.userId, userId));
         await tx.delete(recruiterProfiles).where(eq(recruiterProfiles.userId, userId));
@@ -447,8 +494,11 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
 
       // Permanently hard-delete the user row
       await tx.delete(users).where(eq(users.id, userId));
+      return Array.from(removedConvIds);
     });
 
+    await disconnectUserSockets(userId);
+    evictConversationRooms(deletedConversationIds);
     res.clearCookie(AUTH_COOKIE_NAME, getClearAuthCookieOptions());
     res.status(200).json({
       success: true,

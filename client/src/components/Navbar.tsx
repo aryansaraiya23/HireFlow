@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, LogOut, Menu, X } from 'lucide-react';
+import { BriefcaseBusiness, LogOut, Menu, MessageSquare, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
+import { NotificationBell } from './NotificationBell';
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, logout } = useAuth();
+  const { unreadMessageCount } = useSocket();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -102,6 +105,21 @@ export function Navbar() {
                   </Link>
                 </>
               )}
+              <Link
+                to="/messages"
+                className={`inline-flex items-center gap-1.5 ${navLinkClass(
+                  location.pathname.startsWith('/messages'),
+                )}`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Messages
+                {unreadMessageCount > 0 && (
+                  <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                  </span>
+                )}
+              </Link>
+              <NotificationBell />
               <button
                 type="button"
                 onClick={() => void handleLogout()}
@@ -135,14 +153,17 @@ export function Navbar() {
           )}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => setMobileOpen((prev) => !prev)}
-          aria-label="Toggle navigation menu"
-          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden"
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        <div className="flex items-center gap-2 md:hidden">
+          {user && <NotificationBell />}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-label="Toggle navigation menu"
+            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </div>
 
       {mobileOpen && (
@@ -221,6 +242,20 @@ export function Navbar() {
                     </Link>
                   </>
                 )}
+                <Link
+                  to="/messages"
+                  onClick={() => setMobileOpen(false)}
+                  className={`inline-flex items-center gap-2 ${navLinkClass(
+                    location.pathname.startsWith('/messages'),
+                  )}`}
+                >
+                  <span>Messages</span>
+                  {unreadMessageCount > 0 && (
+                    <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                    </span>
+                  )}
+                </Link>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}

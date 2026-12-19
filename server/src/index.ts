@@ -1,7 +1,9 @@
 import './config/dns.js';
+import http from 'node:http';
 import { createApp } from './app.js';
 import { env, getJwtSecret } from './config/env.js';
 import { closeDatabase } from './db/index.js';
+import { closeSocketServer, initSocketServer } from './socket.js';
 
 // Fail safely at startup if JWT_SECRET is missing or insecure
 try {
@@ -12,8 +14,10 @@ try {
 }
 
 const app = createApp();
+const httpServer = http.createServer(app);
+initSocketServer(httpServer);
 
-const server = app.listen(env.port, () => {
+httpServer.listen(env.port, () => {
   const dbState = env.databaseUrl
     ? 'DATABASE_URL configured'
     : 'DATABASE_URL not configured (running without DB)';
@@ -24,14 +28,16 @@ const server = app.listen(env.port, () => {
 
 const shutdown = (signal: string) => {
   console.log(`[HireFlow API] Received ${signal}, shutting down gracefully...`);
-  server.close(async () => {
-    try {
-      await closeDatabase();
-    } catch (err) {
-      console.error('[HireFlow API] Error closing database pool:', err);
-    } finally {
-      process.exit(0);
-    }
+  void closeSocketServer().finally(() => {
+    httpServer.close(async () => {
+      try {
+        await closeDatabase();
+      } catch (err) {
+        console.error('[HireFlow API] Error closing database pool:', err);
+      } finally {
+        process.exit(0);
+      }
+    });
   });
 };
 

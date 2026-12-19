@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M7 — Company Directory & Account/Job Management  
-**Status:** M7 Complete & Verified (Stopped before M8)  
-**Last Updated:** 2026-12-18
+**Current Milestone:** M8 — Messaging and Notifications  
+**Status:** M8 Complete & Verified (Phases 1–4)  
+**Last Updated:** 2026-12-19
 
 ---
 
@@ -15,6 +15,13 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M8 — Messaging & Notifications)
+- **Phase 1 (Schema & Migration):** Added `conversations`, `conversation_participants`, `messages`, and `notifications` tables with `conversation_type` (`candidate_recruiter | recruiter_internal`) and `notification_type` (`new_message`) enums, unique indexes, and cascading foreign keys via Migration `0008_heavy_sugar_man.sql`. Added `conversation_applications` join table and replaced dual partial unique indexes with `conversations_type_pair_uidx` (`(type, participant_pair_key)`) via safe Migration `0009_military_vargas.sql` (backfilling existing links and merging any duplicate pairs while preserving messages, read timestamps, and notifications).
+- **Phase 2 (REST APIs):** Implemented `POST /api/auth/socket-token` (60s `purpose: 'socket'` JWT), `/api/conversations/*` (`GET /`, idempotent `POST /` supporting multiple linked applications per conversation pair, `GET /company-colleagues`, `GET /:conversationId/messages`, `POST /:conversationId/messages`, `PATCH /:conversationId/read`), `/api/notifications/*` (`GET /`, `PATCH /:notificationId/read`, `PATCH /read-all`), and exposed active recruiter `userId` in `GET /api/companies/:companyIdOrSlug` without private contact info. Updated `GET /api/conversations` so recruiters viewing `candidate_recruiter` threads see candidate identity/location and linked job/application context instead of their own company name, while preserving company context for candidates and `recruiter_internal` threads.
+- **Phase 3 (Socket.IO Server):** Installed `socket.io` on the server attached to `http.Server` in `server/src/index.ts` (preserving `createApp()` for Supertest), authenticated handshakes against `verifySocketToken` + PostgreSQL user/token-version checks, enforced room authorization on `conversation:join` / `conversation:leave`, integrated post-commit `message:new`, `notification:new`, and `conversation:read` broadcasts, and added immediate socket disconnection and conversation room eviction on account deletion, company deletion, and company member removal.
+- **Phase 4 (Frontend UI & Real-Time Client):** Installed `socket.io-client` in `client/`, added `/socket.io` WebSocket proxy in `client/vite.config.ts`, implemented `SocketProvider` (`client/src/context/SocketContext.tsx`), `NotificationBell` (`client/src/components/NotificationBell.tsx`), `Navbar` unread badges, responsive `/messages` page (`client/src/pages/messages/MessagesPage.tsx`) with pagination, scroll-position preservation, multi-application badges, and role-appropriate recruiter/candidate context, plus messaging entry points on `CompanyDetailPage`, `CandidateApplicationsPage`, `JobApplicantsPage`, and `RecruiterCompanyPage`.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and **40/40** Vitest + Supertest + Socket.IO integration tests across **7 test files** (`auth.test.ts` 11/11, `profiles.test.ts` 6/6, `companies.test.ts` 4/4, `jobs_applications.test.ts` 6/6, `m7_directory_deletion_vacancies.test.ts` 4/4, `m8_messaging_rest.test.ts` 5/5, `m8_socket.test.ts` 4/4).
 
 ## Completed Work (M7)
 - Added `users.token_version`, `users.deleted_at`, `companies.is_verified`, and `jobs.total_vacancies` (`CHECK >= 1`, backfilled to `1`) via Migration `0006_previous_miek.sql`, and refined `job_status` (`draft | open | closed`) and `applications.candidate_user_id` (`ON DELETE CASCADE`) via Migration `0007_grey_squadron_supreme.sql` (both inspected before applying to Neon).

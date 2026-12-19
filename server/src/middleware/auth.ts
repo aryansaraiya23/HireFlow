@@ -10,6 +10,7 @@ export interface AuthenticatedUser {
   userId: string;
   email: string;
   role: UserRole;
+  tokenVersion: number;
 }
 
 declare global {
@@ -63,6 +64,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       userId: user.id,
       email: user.email,
       role: user.role,
+      tokenVersion: user.tokenVersion,
     };
     next();
   } catch (err) {
