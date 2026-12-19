@@ -413,11 +413,11 @@ describe('M8 Phase 2: Messaging & Notifications REST APIs', () => {
     ).find((c) => c.id === convId);
     expect(targetConvAfter?.unreadCount).toBe(0);
 
-    // Notifications created for rec2
+    // Notifications created for rec2 (3 new_message + 2 application_update from cand1's 2 applications)
     const notifRes = await rec2Agent.get('/api/notifications');
     expect(notifRes.status).toBe(200);
-    expect(notifRes.body.data.unreadCount).toBe(3);
-    expect(notifRes.body.data.notifications).toHaveLength(3);
+    expect(notifRes.body.data.unreadCount).toBe(5);
+    expect(notifRes.body.data.notifications).toHaveLength(5);
 
     const firstNotifId = notifRes.body.data.notifications[0].id as string;
 
@@ -425,10 +425,10 @@ describe('M8 Phase 2: Messaging & Notifications REST APIs', () => {
     const otherNotifRead = await cand1Agent.patch(`/api/notifications/${firstNotifId}/read`);
     expect(otherNotifRead.status).toBe(403);
 
-    // Mark one notification read -> unreadCount becomes 2
+    // Mark one notification read -> unreadCount becomes 4
     const markOne = await rec2Agent.patch(`/api/notifications/${firstNotifId}/read`);
     expect(markOne.status).toBe(200);
-    expect(markOne.body.data.unreadCount).toBe(2);
+    expect(markOne.body.data.unreadCount).toBe(4);
 
     // Mark all remaining notifications read -> unreadCount becomes 0
     const markAll = await rec2Agent.patch('/api/notifications/read-all');
@@ -456,7 +456,7 @@ describe('M8 Phase 2: Messaging & Notifications REST APIs', () => {
     // Recruiter hard-deletes all remaining notifications -> 0 left, candidate's notification intact
     const delAllRec = await rec2Agent.delete('/api/notifications');
     expect(delAllRec.status).toBe(200);
-    expect(delAllRec.body.data.deletedCount).toBe(2);
+    expect(delAllRec.body.data.deletedCount).toBe(4);
 
     const recAfterClear = await rec2Agent.get('/api/notifications');
     expect(recAfterClear.body.data.notifications).toHaveLength(0);

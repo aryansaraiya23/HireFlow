@@ -443,10 +443,19 @@ export interface SearchJobsParams {
   limit?: number;
 }
 
+export type ApplicationStatus =
+  | 'applied'
+  | 'shortlisted'
+  | 'interviewing'
+  | 'offered'
+  | 'rejected'
+  | 'withdrawn';
+
 export interface CandidateApplicationItem {
   id: string;
   jobId: string;
-  status: 'applied';
+  status: ApplicationStatus;
+  version: number;
   coverNote: string | null;
   resumeUrlSnapshot: string | null;
   appliedAt: string;
@@ -469,7 +478,8 @@ export interface CandidateApplicationItem {
 
 export interface JobApplicantItem {
   applicationId: string;
-  status: 'applied';
+  status: ApplicationStatus;
+  version: number;
   coverNote: string | null;
   resumeUrlSnapshot: string | null;
   appliedAt: string;
@@ -550,7 +560,7 @@ export function fetchJobApplications(jobId: string): Promise<{
 export function applyToJob(
   jobId: string,
   coverNote?: string | null,
-): Promise<{ application: { id: string; jobId: string; status: 'applied' } }> {
+): Promise<{ application: { id: string; jobId: string; status: ApplicationStatus; version: number } }> {
   return apiRequest('/applications', {
     method: 'POST',
     body: JSON.stringify({ jobId, coverNote: coverNote ?? null }),
@@ -559,6 +569,56 @@ export function applyToJob(
 
 export function fetchMyApplications(): Promise<{ applications: CandidateApplicationItem[] }> {
   return apiRequest('/applications/me');
+}
+
+export interface ApplicationHistoryEntry {
+  id: string;
+  applicationId: string;
+  previousStatus: ApplicationStatus | null;
+  newStatus: ApplicationStatus;
+  note: string | null;
+  createdAt: string;
+  changedBy: {
+    id: string;
+    fullName: string;
+    role: AuthRole | null;
+  } | null;
+}
+
+export function updateApplicationStatus(
+  applicationId: string,
+  payload: {
+    status: 'shortlisted' | 'interviewing' | 'offered' | 'rejected';
+    expectedVersion: number;
+    note?: string | null;
+  },
+): Promise<{
+  application: { id: string; status: ApplicationStatus; version: number; updatedAt: string };
+  historyEntry: ApplicationHistoryEntry;
+}> {
+  return apiRequest(`/applications/${applicationId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function withdrawApplication(
+  applicationId: string,
+  payload: { expectedVersion: number; note?: string | null },
+): Promise<{
+  application: { id: string; status: ApplicationStatus; version: number; updatedAt: string };
+  historyEntry: ApplicationHistoryEntry;
+}> {
+  return apiRequest(`/applications/${applicationId}/withdraw`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchApplicationHistory(
+  applicationId: string,
+): Promise<{ history: ApplicationHistoryEntry[] }> {
+  return apiRequest(`/applications/${applicationId}/history`);
 }
 
 export function deleteJob(jobId: string): Promise<{ deletedJobId: string }> {

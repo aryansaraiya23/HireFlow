@@ -153,7 +153,14 @@ export const employmentTypeEnum = pgEnum('employment_type', [
   'contract',
 ]);
 export const workModeEnum = pgEnum('work_mode', ['onsite', 'remote', 'hybrid']);
-export const applicationStatusEnum = pgEnum('application_status', ['applied']);
+export const applicationStatusEnum = pgEnum('application_status', [
+  'applied',
+  'shortlisted',
+  'interviewing',
+  'offered',
+  'rejected',
+  'withdrawn',
+]);
 export const conversationTypeEnum = pgEnum('conversation_type', [
   'candidate_recruiter',
   'recruiter_internal',
@@ -235,6 +242,26 @@ export const applications = pgTable(
     uniqueIndex('applications_job_candidate_uidx').on(table.jobId, table.candidateUserId),
     index('applications_job_status_idx').on(table.jobId, table.status),
     index('applications_candidate_applied_idx').on(table.candidateUserId, table.appliedAt),
+  ],
+);
+
+export const applicationStatusHistory = pgTable(
+  'application_status_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    previousStatus: applicationStatusEnum('previous_status'),
+    newStatus: applicationStatusEnum('new_status').notNull(),
+    changedByUserId: uuid('changed_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('application_status_history_app_created_idx').on(table.applicationId, table.createdAt),
   ],
 );
 
@@ -362,6 +389,8 @@ export type JobRow = typeof jobs.$inferSelect;
 export type NewJobRow = typeof jobs.$inferInsert;
 export type ApplicationRow = typeof applications.$inferSelect;
 export type NewApplicationRow = typeof applications.$inferInsert;
+export type ApplicationStatusHistoryRow = typeof applicationStatusHistory.$inferSelect;
+export type NewApplicationStatusHistoryRow = typeof applicationStatusHistory.$inferInsert;
 export type ConversationRow = typeof conversations.$inferSelect;
 export type NewConversationRow = typeof conversations.$inferInsert;
 export type ConversationApplicationRow = typeof conversationApplications.$inferSelect;

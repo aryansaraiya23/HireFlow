@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ExternalLink,
   FileText,
   Github,
   Globe,
+  History,
   Linkedin,
   Loader2,
   MapPin,
@@ -15,11 +17,41 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
 import {
+  ApplicationHistoryPanel,
+  ApplicationStatusBadge,
+} from '../../components/applications/ApplicationStatusUI';
+import {
+  ApiClientError,
   createOrGetConversation,
   fetchJobApplications,
+  updateApplicationStatus,
+  type ApplicationStatus,
   type JobApplicantItem,
   type JobStatus,
 } from '../../lib/api';
+
+type RecruiterNextStatus = 'shortlisted' | 'interviewing' | 'offered' | 'rejected';
+
+const NEXT_TRANSITIONS: Record<
+  ApplicationStatus,
+  Array<{ status: RecruiterNextStatus; label: string; variant: 'primary' | 'danger' }>
+> = {
+  applied: [
+    { status: 'shortlisted', label: 'Shortlist', variant: 'primary' },
+    { status: 'rejected', label: 'Reject', variant: 'danger' },
+  ],
+  shortlisted: [
+    { status: 'interviewing', label: 'Move to Interviewing', variant: 'primary' },
+    { status: 'rejected', label: 'Reject', variant: 'danger' },
+  ],
+  interviewing: [
+    { status: 'offered', label: 'Extend Offer', variant: 'primary' },
+    { status: 'rejected', label: 'Reject', variant: 'danger' },
+  ],
+  offered: [],
+  rejected: [],
+  withdrawn: [],
+};
 
 export function JobApplicantsPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -30,31 +62,79 @@ export function JobApplicantsPage() {
   const [applicants, setApplicants] = useState<JobApplicantItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [messagingAppId, setMessagingAppId] = useState<string | null>(null);
+  const [updatingAppId, setUpdatingAppId] = useState<string | null>(null);
+  const [openHistoryIds, setOpenHistoryIds] = useState<Record<string, boolean>>({});
+  const [noteByAppId, setNoteByAppId] = useState<Record<string, string>>({});
+
+  const loadApplicants = useCallback(async () => {
+    if (!jobId) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetchJobApplications(jobId);
+      setJobInfo(res.job);
+      setApplicants(res.applications);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load applicants.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [jobId]);
 
   useEffect(() => {
-    if (!jobId) return;
-    let active = true;
-    const load = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const res = await fetchJobApplications(jobId);
-        if (!active) return;
-        setJobInfo(res.job);
-        setApplicants(res.applications);
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load applicants.');
-      } finally {
-        if (active) setIsLoading(false);
+    void loadApplicants();
+  }, [loadApplicants]);
+
+  const handleStatusTransition = async (
+    app: JobApplicantItem,
+    nextStatus: RecruiterNextStatus,
+  ) => {
+    if (updatingAppId === app.applicationId) return;
+    setUpdatingAppId(app.applicationId);
+    setActionError(null);
+    setActionSuccess(null);
+
+    try {
+      const note = noteByAppId[app.applicationId]?.trim() || null;
+      const res = await updateApplicationStatus(app.applicationId, {
+        status: nextStatus,
+        expectedVersion: app.version,
+        note,
+      });
+
+      setApplicants((prev) =>
+        prev.map((item) =>
+          item.applicationId === app.applicationId
+            ? { ...item, status: res.application.status, version: res.application.version }
+            : item,
+        ),
+      );
+      setNoteByAppId((prev) => ({ ...prev, [app.applicationId]: '' }));
+      setActionSuccess(
+        `Updated ${app.fullName}'s application to ${res.application.status}.`,
+      );
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'VERSION_CONFLICT') {
+        await loadApplicants();
+        setActionError(
+          'This application was updated by another teammate. The list has been refreshed with the latest status.',
+        );
+      } else {
+        setActionError(
+          err instanceof Error ? err.message : 'Unable to update application status.',
+        );
       }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [jobId]);
+    } finally {
+      setUpdatingAppId(null);
+    }
+  };
+
+  const toggleHistory = (applicationId: string) => {
+    setOpenHistoryIds((prev) => ({ ...prev, [applicationId]: !prev[applicationId] }));
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
@@ -96,142 +176,214 @@ export function JobApplicantsPage() {
               </div>
             </div>
 
+            {actionError && (
+              <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            {actionSuccess && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">
+                {actionSuccess}
+              </div>
+            )}
+
             {applicants.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
                 No candidates have applied to this job yet.
               </div>
             ) : (
               <ul className="space-y-4">
-                {applicants.map((app) => (
-                  <li
-                    key={app.applicationId}
-                    className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div>
-                        <h2 className="text-lg font-bold text-slate-900">{app.fullName}</h2>
-                        <p className="text-xs text-slate-500">
-                          {app.email}
-                          {app.phone ? ` · ${app.phone}` : ''}
-                        </p>
-                        {app.location && (
-                          <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-600">
-                            <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                            {app.location}
+                {applicants.map((app) => {
+                  const transitions = NEXT_TRANSITIONS[app.status];
+                  const isUpdating = updatingAppId === app.applicationId;
+                  const showHistory = Boolean(openHistoryIds[app.applicationId]);
+
+                  return (
+                    <li
+                      key={app.applicationId}
+                      className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                          <h2 className="text-lg font-bold text-slate-900">{app.fullName}</h2>
+                          <p className="text-xs text-slate-500">
+                            {app.email}
+                            {app.phone ? ` · ${app.phone}` : ''}
                           </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Applied {new Date(app.appliedAt).toLocaleDateString()}
+                            {app.location ? (
+                              <span className="ml-2 inline-flex items-center gap-1 text-slate-600">
+                                <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                                {app.location}
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ApplicationStatusBadge status={app.status} />
+                          <button
+                            type="button"
+                            onClick={() => toggleHistory(app.applicationId)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                          >
+                            <History className="h-3.5 w-3.5 text-indigo-600" />
+                            {showHistory ? 'Hide History' : 'History'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={messagingAppId === app.applicationId}
+                            onClick={async () => {
+                              setMessagingAppId(app.applicationId);
+                              setActionError(null);
+                              try {
+                                const res = await createOrGetConversation({
+                                  type: 'candidate_recruiter',
+                                  recipientUserId: app.candidateUserId,
+                                  applicationId: app.applicationId,
+                                });
+                                navigate(`/messages?conversationId=${res.conversation.id}`);
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to open conversation with candidate.',
+                                );
+                              } finally {
+                                setMessagingAppId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {messagingAppId === app.applicationId ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <MessageSquare className="h-3.5 w-3.5" />
+                            )}
+                            Message Candidate
+                          </button>
+                        </div>
+                      </div>
+
+                      {app.summary && (
+                        <p className="mt-3 text-sm leading-relaxed text-slate-600">{app.summary}</p>
+                      )}
+
+                      {app.coverNote && (
+                        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                          <strong>Cover note:</strong> {app.coverNote}
+                        </div>
+                      )}
+
+                      {app.skills && app.skills.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {app.skills.map((s) => (
+                            <span
+                              key={s}
+                              className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-4 flex flex-wrap gap-3">
+                        {app.resumeUrlSnapshot && (
+                          <a
+                            href={app.resumeUrlSnapshot}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-indigo-600" />
+                            Resume Snapshot
+                            <ExternalLink className="h-3 w-3 text-slate-400" />
+                          </a>
+                        )}
+                        {app.portfolioUrl && (
+                          <a
+                            href={app.portfolioUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <Globe className="h-3.5 w-3.5 text-indigo-600" />
+                            Portfolio
+                          </a>
+                        )}
+                        {app.linkedinUrl && (
+                          <a
+                            href={app.linkedinUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <Linkedin className="h-3.5 w-3.5 text-indigo-600" />
+                            LinkedIn
+                          </a>
+                        )}
+                        {app.githubUrl && (
+                          <a
+                            href={app.githubUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <Github className="h-3.5 w-3.5 text-indigo-600" />
+                            GitHub
+                          </a>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 capitalize">
-                          {app.status} · {new Date(app.appliedAt).toLocaleDateString()}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={messagingAppId === app.applicationId}
-                          onClick={async () => {
-                            setMessagingAppId(app.applicationId);
-                            setError(null);
-                            try {
-                              const res = await createOrGetConversation({
-                                type: 'candidate_recruiter',
-                                recipientUserId: app.candidateUserId,
-                                applicationId: app.applicationId,
-                              });
-                              navigate(`/messages?conversationId=${res.conversation.id}`);
-                            } catch (err) {
-                              setError(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to open conversation with candidate.',
-                              );
-                            } finally {
-                              setMessagingAppId(null);
+
+                      {/* Pipeline Status Controls */}
+                      {transitions.length > 0 && (
+                        <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                          <input
+                            type="text"
+                            value={noteByAppId[app.applicationId] ?? ''}
+                            onChange={(e) =>
+                              setNoteByAppId((prev) => ({
+                                ...prev,
+                                [app.applicationId]: e.target.value,
+                              }))
                             }
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          {messagingAppId === app.applicationId ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <MessageSquare className="h-3.5 w-3.5" />
-                          )}
-                          Message Candidate
-                        </button>
-                      </div>
-                    </div>
-
-                    {app.summary && (
-                      <p className="mt-3 text-sm leading-relaxed text-slate-600">{app.summary}</p>
-                    )}
-
-                    {app.coverNote && (
-                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                        <strong>Cover note:</strong> {app.coverNote}
-                      </div>
-                    )}
-
-                    {app.skills && app.skills.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {app.skills.map((s) => (
-                          <span
-                            key={s}
-                            className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
-                          >
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-4 flex flex-wrap gap-3">
-                      {app.resumeUrlSnapshot && (
-                        <a
-                          href={app.resumeUrlSnapshot}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <FileText className="h-3.5 w-3.5 text-indigo-600" />
-                          Resume Snapshot
-                          <ExternalLink className="h-3 w-3 text-slate-400" />
-                        </a>
+                            maxLength={1000}
+                            disabled={isUpdating}
+                            placeholder="Optional decision note…"
+                            aria-label={`Decision note for ${app.fullName}`}
+                            className="min-w-[200px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none disabled:opacity-50"
+                          />
+                          {transitions.map((t) => (
+                            <button
+                              key={t.status}
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => void handleStatusTransition(app, t.status)}
+                              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold shadow-xs transition disabled:opacity-50 ${
+                                t.variant === 'danger'
+                                  ? 'border border-rose-300 bg-white text-rose-700 hover:bg-rose-50'
+                                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                              }`}
+                            >
+                              {isUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
                       )}
-                      {app.portfolioUrl && (
-                        <a
-                          href={app.portfolioUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <Globe className="h-3.5 w-3.5 text-indigo-600" />
-                          Portfolio
-                        </a>
+
+                      {showHistory && (
+                        <ApplicationHistoryPanel
+                          applicationId={app.applicationId}
+                          refreshKey={app.version}
+                        />
                       )}
-                      {app.linkedinUrl && (
-                        <a
-                          href={app.linkedinUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <Linkedin className="h-3.5 w-3.5 text-indigo-600" />
-                          LinkedIn
-                        </a>
-                      )}
-                      {app.githubUrl && (
-                        <a
-                          href={app.githubUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <Github className="h-3.5 w-3.5 text-indigo-600" />
-                          GitHub
-                        </a>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

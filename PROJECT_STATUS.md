@@ -1,7 +1,7 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M8 — Messaging and Notifications  
-**Status:** M8 Complete & Verified (Phases 1–4)  
+**Current Milestone:** M9 — Application Pipeline & Audit Trail  
+**Status:** M9 Complete & Verified (Phases 1–4)  
 **Last Updated:** 2026-12-19
 
 ---
@@ -15,6 +15,13 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M9 — Application Pipeline & Audit Trail)
+- **Phase 1 (Schema & Migration):** Extended `application_status` enum (`applied`, `shortlisted`, `interviewing`, `offered`, `rejected`, `withdrawn`) and created `application_status_history` (`application_id` `ON DELETE CASCADE`, nullable `previous_status`, `new_status`, `changed_by_user_id` `ON DELETE SET NULL`, `note`, `created_at`, index on `(application_id, created_at)`) via Migration `0010_common_sugar_man.sql` (including idempotent backfill of initial `applied` entries).
+- **Phase 2 (Backend Pipeline & Audit APIs):** Updated `POST /api/applications` to record the initial `applied` audit entry atomically; added `version` to `GET /api/applications/me` and `GET /api/jobs/:jobId/applications`; implemented `PATCH /api/applications/:applicationId/status` (active company recruiter check, state machine `applied -> shortlisted -> interviewing -> offered` + `rejected`, `SELECT ... FOR UPDATE` + `expectedVersion` optimistic locking returning `409 VERSION_CONFLICT`, audit insert, and post-commit `application_update` notification + Socket.IO `notification:new`), `PATCH /api/applications/:applicationId/withdraw` (candidate withdrawal from `applied | shortlisted | interviewing` with `FOR UPDATE` + `expectedVersion`), and `GET /api/applications/:applicationId/history` (owner candidate or active company recruiter).
+- **Phase 3 (Frontend Pipeline & Tracking UI):** Updated `client/src/lib/api.ts` with `ApplicationStatus` types, `version` fields, and `updateApplicationStatus`, `withdrawApplication`, and `fetchApplicationHistory` helpers; created shared `ApplicationStatusBadge` and `ApplicationHistoryPanel` (`client/src/components/applications/ApplicationStatusUI.tsx`); updated `JobApplicantsPage.tsx` with valid-next-transition controls, optional decision notes, `409 VERSION_CONFLICT` auto-refresh, and timeline view; updated `CandidateApplicationsPage.tsx` with status badges, confirmation-gated withdrawal for `applied | shortlisted | interviewing`, `409 VERSION_CONFLICT` auto-refresh, and timeline view; updated `NotificationBell.tsx` for `application_update` icons.
+- **Phase 4 (Integration Verification):** Verified end-to-end M9 pipeline progression (`applied -> shortlisted -> interviewing -> offered`), rejection terminal behavior, candidate withdrawal (confirming zero recruiter-side notifications are triggered), failed-transaction rollback safety (zero audit entries or notifications on `409 VERSION_CONFLICT` / `409 INVALID_STATUS_TRANSITION`), post-commit Socket.IO `notification:new` delivery, persisted `application_update` notification retrieval + mark-as-read + `/candidate/applications` navigation target, and intact M8 messaging & notification behavior. Remaining manual check: visual browser walkthrough of two live browser sessions for real-time toast/bell UI interactions.
+- Verified `npm.cmd run typecheck`, `npm.cmd run build`, and **43/43** Vitest + Supertest + Socket.IO integration tests across **8 test files** (including `tests/m9_pipeline_audit.test.ts` 3/3).
 
 ## Completed Work (M8 — Messaging & Notifications)
 - **Phase 1 (Schema & Migration):** Added `conversations`, `conversation_participants`, `messages`, and `notifications` tables with `conversation_type` (`candidate_recruiter | recruiter_internal`) and `notification_type` (`new_message`) enums, unique indexes, and cascading foreign keys via Migration `0008_heavy_sugar_man.sql`. Added `conversation_applications` join table and replaced dual partial unique indexes with `conversations_type_pair_uidx` (`(type, participant_pair_key)`) via safe Migration `0009_military_vargas.sql` (backfilling existing links and merging any duplicate pairs while preserving messages, read timestamps, and notifications).

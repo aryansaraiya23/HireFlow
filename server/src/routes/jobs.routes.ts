@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ilike, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -280,7 +280,12 @@ jobsRouter.patch(
       const db = getDb();
 
       const [existing] = await db
-        .select({ id: jobs.id, companyId: jobs.companyId, status: jobs.status })
+        .select({
+          id: jobs.id,
+          companyId: jobs.companyId,
+          status: jobs.status,
+          publishedAt: jobs.publishedAt,
+        })
         .from(jobs)
         .where(eq(jobs.id, jobId))
         .limit(1);
@@ -297,21 +302,22 @@ jobsRouter.patch(
         .update(jobs)
         .set({
           status: 'open',
-          publishedAt: now,
+          publishedAt: existing.publishedAt ?? now,
+          closedAt: null,
           updatedAt: now,
         })
         .where(
           and(
             eq(jobs.id, jobId),
             eq(jobs.companyId, membership.companyId),
-            eq(jobs.status, 'draft'),
+            inArray(jobs.status, ['draft', 'closed']),
           ),
         )
         .returning();
 
       if (!published) {
         throw new AppError(
-          `Only draft jobs can be published (current status: ${existing.status}).`,
+          `Only draft or closed jobs can be opened (current status: ${existing.status}).`,
           409,
           'INVALID_JOB_TRANSITION',
         );
@@ -484,6 +490,7 @@ jobsRouter.get(
         .select({
           applicationId: applications.id,
           status: applications.status,
+          version: applications.version,
           coverNote: applications.coverNote,
           resumeUrlSnapshot: applications.resumeUrlSnapshot,
           appliedAt: applications.appliedAt,
