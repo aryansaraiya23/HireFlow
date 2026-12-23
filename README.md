@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M7 (Company Directory, Account/Job Deletion & Vacancy Count) Complete — Authenticated company directory, transactional account deletion (permanent deletion of candidate applications/profiles; history-preserving recruiter deletion with admin transfer) + JWT `tokenVersion` invalidation, race-safe job deletion, and `totalVacancies` (`>= 1`) implemented and verified. Semantic search, messaging, and application status workflows are not yet implemented.
+> **Project Status:** M10 (Semantic Search & Intelligent Matching) Complete — Gemini `gemini-embedding-001` embeddings on `pgvector`, calibrated hybrid matching with deterministic fallback, opt-in candidate discovery, job invitations, negation-aware evidence & `GCP` disambiguation, and exact SQL cosine similarity verified on the isolated `hireflow-test` Neon branch. **M11 (Resume Parsing)** is the next pending milestone.
 
 ---
 
@@ -83,6 +83,15 @@ Copy the example environment files before customizing local values:
    - `POST /api/auth/login` & `POST /api/auth/logout`
    - `GET /api/auth/me` (session restoration)
    - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
+
+### Semantic Search & Matching (M10)
+- **Candidate Search & Recommendations:** Candidates can browse open jobs using keyword search or semantic search (`mode=semantic`), receive personalized profile-based recommendations on empty queries, search by company name (resolved dynamically from PostgreSQL), and view/respond to recruiter job invitations (`/candidate/invitations`).
+- **Recruiter Discovery & Ranking:** Active company recruiters can search discoverable candidates with natural-language queries and structured filters (`/recruiter/candidates`), rank discoverable candidates against a company job (`GET /api/jobs/:jobId/matches`), and sort applicants by contextual match score (`/recruiter/jobs/:jobId/applicants`).
+- **Embeddings & pgvector:** Role-focused, PII-free 768-dimensional embeddings are generated asynchronously via Gemini (`gemini-embedding-001`) and stored in PostgreSQL (`pgvector`) with hash-based freshness checks so stale vectors are never used for scoring.
+- **Structured Filters + Semantic Relevance:** Hard filters (company, mandatory location, work mode, employment type, experience bounds, explicit skill filters) execute before ranking, while preferred locations boost scores without excluding candidates. Exact SQL-side cosine similarity (`1 - (embedding <=> $vec::vector)`) is computed in PostgreSQL to avoid transferring full 768-float vectors for every result row and avoid approximate ANN omissions.
+- **Calibrated Scores & Deterministic Fallback:** Raw cosine similarity is mapped through separate space-specific calibration bands (`queryToJob`, `queryToCandidate`, `candidateToJob`) into relative 0–100 relevance scores (not probabilities), paired with explainable skill/experience evidence (including negation checks and clinical vs. cloud `GCP` disambiguation). When Gemini is unavailable or embeddings are pending, failed, missing, stale, or model-incompatible, search falls back cleanly to deterministic matching.
+- **Privacy Defaults:** Candidate discoverability and recruiter invitations are **opt-in** (`availability = 'not_looking'`, `is_discoverable = false`, `allow_invitations = false` by default). Candidates can always search and apply for jobs without opting in, and private contact details are never exposed in discovery results.
+- **Deferred Scaling:** Approximate HNSW top-K ANN retrieval is **not** currently enabled — it is intentionally deferred until real dataset scale justifies the recall/latency trade-offs. See [Limitations](#limitations) below for known unresolved issues and diagnostic-evaluation caveats.
 
 ### Company Directory, Account/Job Deletion & Vacancies (M7)
 - **Company Directory** (authenticated, public company info & active recruiters only):
@@ -174,6 +183,16 @@ npm.cmd run test --workspace=server
 # Build backend and frontend for production
 npm.cmd run build
 ```
+
+---
+
+## Limitations
+
+Known unresolved limitations in the current search and matching implementation:
+
+- **Sparse-profile embedding inflation and generic-profile ranking:** Candidate profiles with only a short generic summary (no skills, experience, or education) can sit near the center of the embedding space and receive higher raw cosine similarity than complete profiles—sometimes ranking above relevant candidates on broad queries (e.g., leadership/management) or drifting above zero on unrelated queries. Sparse-profile confidence damping reduces this effect below `0.35` completeness, but does not fully eliminate it.
+- **Substring-matching risks in structured skill filters:** Structured SQL skill filters (`ILIKE '%<skill>%'`) can still produce false matches on short or overlapping skill names such as `Go` (e.g., `MongoDB`, `Google Ads`), `R`, `Java` vs. `JavaScript`, and `SQL` vs. `NoSQL`.
+- **Limited evaluation coverage:** The existing synthetic held-out evaluation sets (26 job-search pairs and 120 recruiter candidate-discovery pairs) are diagnostic baselines, not proof of production-wide ranking quality across large real-world corpora or diverse hiring domains.
 
 ---
 

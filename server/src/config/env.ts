@@ -68,6 +68,7 @@ export interface EnvConfig {
   databaseUrl: string | null;
   databaseUrlRawProvided: boolean;
   jwtExpiresIn: string;
+  geminiApiKey: string | null;
 }
 
 const rawNodeEnv = process.env.NODE_ENV ?? 'development';
@@ -81,7 +82,12 @@ export const env: EnvConfig = {
   databaseUrl: parseDatabaseUrl(process.env.DATABASE_URL),
   databaseUrlRawProvided: Boolean(process.env.DATABASE_URL?.trim()),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN?.trim() || '1d',
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
 };
+
+export function getGeminiApiKey(): string | null {
+  return process.env.GEMINI_API_KEY?.trim() || null;
+}
 
 export function getJwtSecret(): string {
   return validateJwtSecret(process.env.JWT_SECRET);

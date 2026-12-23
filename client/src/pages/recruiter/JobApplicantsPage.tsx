@@ -21,6 +21,10 @@ import {
   ApplicationStatusBadge,
 } from '../../components/applications/ApplicationStatusUI';
 import {
+  MatchEvidencePanel,
+  MatchScoreBadge,
+} from '../../components/matching/MatchInsightsUI';
+import {
   ApiClientError,
   createOrGetConversation,
   fetchJobApplications,
@@ -68,13 +72,15 @@ export function JobApplicantsPage() {
   const [updatingAppId, setUpdatingAppId] = useState<string | null>(null);
   const [openHistoryIds, setOpenHistoryIds] = useState<Record<string, boolean>>({});
   const [noteByAppId, setNoteByAppId] = useState<Record<string, string>>({});
+  const [sortBy, setSortBy] = useState<'appliedAt' | 'matchScore' | 'status'>('appliedAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const loadApplicants = useCallback(async () => {
     if (!jobId) return;
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetchJobApplications(jobId);
+      const res = await fetchJobApplications(jobId, { sortBy, order: sortOrder });
       setJobInfo(res.job);
       setApplicants(res.applications);
     } catch (err) {
@@ -82,7 +88,7 @@ export function JobApplicantsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [jobId]);
+  }, [jobId, sortBy, sortOrder]);
 
   useEffect(() => {
     void loadApplicants();
@@ -160,7 +166,7 @@ export function JobApplicantsPage() {
         ) : (
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <span className="text-xs font-semibold uppercase text-emerald-700">
                     {jobInfo?.status}
@@ -169,10 +175,33 @@ export function JobApplicantsPage() {
                     Applicants · {jobInfo?.title}
                   </h1>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-                  <Users className="h-3.5 w-3.5" />
-                  {applicants.length}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(e.target.value as 'appliedAt' | 'matchScore' | 'status')
+                    }
+                    aria-label="Sort applicants by"
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="appliedAt">Sort: Application Date</option>
+                    <option value="matchScore">Sort: Match Score</option>
+                    <option value="status">Sort: Status</option>
+                  </select>
+                  <select
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
+                    aria-label="Sort order"
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="desc">Descending</option>
+                    <option value="asc">Ascending</option>
+                  </select>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+                    <Users className="h-3.5 w-3.5" />
+                    {applicants.length}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -207,7 +236,10 @@ export function JobApplicantsPage() {
                     >
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
-                          <h2 className="text-lg font-bold text-slate-900">{app.fullName}</h2>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-lg font-bold text-slate-900">{app.fullName}</h2>
+                            {app.match && <MatchScoreBadge match={app.match} />}
+                          </div>
                           <p className="text-xs text-slate-500">
                             {app.email}
                             {app.phone ? ` · ${app.phone}` : ''}
@@ -270,6 +302,8 @@ export function JobApplicantsPage() {
                       {app.summary && (
                         <p className="mt-3 text-sm leading-relaxed text-slate-600">{app.summary}</p>
                       )}
+
+                      {app.match && <MatchEvidencePanel match={app.match} />}
 
                       {app.coverNote && (
                         <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">

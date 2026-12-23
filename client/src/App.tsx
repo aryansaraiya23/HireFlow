@@ -10,6 +10,7 @@ import { RecruiterSignupPage } from './pages/auth/RecruiterSignupPage';
 import { RoleSelectPage } from './pages/auth/RoleSelectPage';
 import { CandidateApplicationsPage } from './pages/candidate/CandidateApplicationsPage';
 import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
+import { CandidateInvitationsPage } from './pages/candidate/CandidateInvitationsPage';
 import { CandidateProfilePage } from './pages/candidate/CandidateProfilePage';
 import { CompaniesDirectoryPage } from './pages/companies/CompaniesDirectoryPage';
 import { CompanyDetailPage } from './pages/companies/CompanyDetailPage';
@@ -19,8 +20,10 @@ import { LandingPage } from './pages/LandingPage';
 import { MessagesPage } from './pages/messages/MessagesPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { JobApplicantsPage } from './pages/recruiter/JobApplicantsPage';
+import { RecruiterCandidatesPage } from './pages/recruiter/RecruiterCandidatesPage';
 import { RecruiterCompanyPage } from './pages/recruiter/RecruiterCompanyPage';
 import { RecruiterDashboardPage } from './pages/recruiter/RecruiterDashboardPage';
+import { RecruiterJobMatchesPage } from './pages/recruiter/RecruiterJobMatchesPage';
 import { RecruiterJobsPage } from './pages/recruiter/RecruiterJobsPage';
 import { RecruiterProfilePage } from './pages/recruiter/RecruiterProfilePage';
 
@@ -97,6 +100,14 @@ export function App() {
             }
           />
           <Route
+            path="/candidate/invitations"
+            element={
+              <ProtectedRoute allowedRoles={['candidate']}>
+                <CandidateInvitationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/companies"
             element={
               <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
@@ -149,6 +160,22 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['recruiter']}>
                 <JobApplicantsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/jobs/:jobId/matches"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <RecruiterJobMatchesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recruiter/candidates"
+            element={
+              <ProtectedRoute allowedRoles={['recruiter']}>
+                <RecruiterCandidatesPage />
               </ProtectedRoute>
             }
           />

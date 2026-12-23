@@ -1,8 +1,8 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M9 — Application Pipeline & Audit Trail  
-**Status:** M9 Complete & Verified (Phases 1–4)  
-**Last Updated:** 2026-12-19
+**Current Milestone:** M10 — Semantic Search & Intelligent Matching  
+**Status:** M10 Complete & Verified (Phases A–C; M11 pending)  
+**Last Updated:** 2026-12-23
 
 ---
 
@@ -15,6 +15,39 @@
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/MILESTONES.md`](docs/MILESTONES.md)
   - [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
+
+## Completed Work (M10 — Semantic Search & Intelligent Matching)
+- **Phase A — Embeddings Foundation & Company-Aware Search:**
+  - Enabled PostgreSQL `pgvector` (`0.8.7`) and 768-dimensional `vector(768)` embedding columns with `embedding_hash`, `embedding_model`, `embedding_status` (`pending | ready | failed`), and `embedding_updated_at` on `candidate_profiles` and `jobs` (Migration `0011_daily_typhoid_mary.sql`), using Gemini `gemini-embedding-001`.
+  - Scoped canonical embedding text strictly to role-relevant content (`buildJobCanonicalText`: title, required skills, description; `buildCandidateCanonicalText`: summary, skills, experience titles/descriptions, education, and extensible M11 resume highlights — excluding PII, locations, employer names, company names, industry, work mode, and employment type).
+  - Implemented SHA-256 hash-based freshness checks, asynchronous deduplicated background generation (`runDeduplicatedSync`), and transactional conditional writes preventing stale concurrent generations (both succeeding and failing) from overwriting newer embeddings.
+  - Resolved company-name searches dynamically from PostgreSQL (`extractCompanyIntent`) separately from role embeddings, so company-only queries stay deterministic and company+role queries apply company constraints in SQL while semantically ranking only the remaining role text.
+  - Added privacy-safe opt-in candidate defaults (`availability = 'not_looking'`, `is_discoverable = false`, `allow_invitations = false`), recruiter candidate discovery (`GET /api/candidates/search`), job-specific matching (`GET /api/jobs/:jobId/matches`), contextual applicant ranking (`GET /api/jobs/:jobId/applications`), semantic job discovery (`GET /api/jobs?mode=semantic`), job invitations (`/candidate/invitations`), and frontend UI integration.
+- **Phase B — Matching & Calibration:**
+  - Replaced raw cosine × 100 and a single rigid threshold (`62`) with separate empirical piecewise-linear calibration bands mapping `[floor..mid..ceiling]` → `[0..50..100]` (relative scores, not probabilities): `queryToJob` (`0.54 / 0.60 / 0.75`), `queryToCandidate` (`0.54 / 0.60 / 0.74`), and `candidateToJob` (`0.66 / 0.73 / 0.88`). Exposed optional `rawCosineSimilarity` and `profileCompleteness` on `MatchExplanation`.
+  - Added `GENERIC_ROLE_TOKENS` suppression so generic single words (`management`, `research`, `developer`, etc.) cannot independently prove domain relevance; allowed strong calibrated semantic relevance (`>= 60` on `queryToJob`) to admit unmapped roles whose skills are absent from `DOMAIN_CONCEPT_MAP`; required baseline semantic support (`>= 48`) for broad domain-evidence matches in hybrid mode; and fixed the `frontend` trigger so `UI/UX` design queries are not hijacked into coding-only gates.
+  - Added gentle sparse-profile confidence damping below `profileCompleteness = 0.35` (keeping sparse candidates discoverable with explicit evidence notes and never inventing skills).
+  - Preserved deterministic fallback across all matching flows when Gemini is unavailable, query embedding fails, or embeddings are missing, pending, failed, stale, or model-incompatible.
+- **Diagnostic Held-Out Evaluations (Synthetic Baselines):**
+  - *Job-search held-out evaluation (26 frozen pairs across 10 synthetic professions):* **Hybrid** — Precision `14/14` (`100.00%`), Recall `14/14` (`100.00%`), Accuracy `26/26` (`100.00%`). **Deterministic fallback** — Precision `10/11` (`90.91%`), Recall `10/14` (`71.43%`), Accuracy `21/26` (`80.77%`).
+  - *Recruiter candidate discovery held-out evaluation (8 queries × 15 shared synthetic candidates = 120 frozen pairs; `Q1–Q7` macro averages, `Q8` no-suitable-candidate excluded from averages):* **Hybrid** — macro `NDCG@5 = 0.9490`, `Precision@3 = 0.6667`, `Recall@5 = 1.0000`. **Deterministic fallback** — macro `NDCG@5 = 0.8984`, `Precision@3 = 0.6190`, `Recall@5 = 0.9048`.
+  - *Caveat:* Both evaluations are small synthetic diagnostic baselines used to surface matching defects and verify behavior — **not** proof of production-wide ranking quality across real-world corpora.
+- **Targeted Correctness Fixes:**
+  - *Negation-aware evidence matching:* Clause-scoped `hasAffirmativeEvidenceMatch` (splitting fields with `". "`) prevents explicit disclaimers (e.g., `"No frontend experience"`, `"Without React experience"`, `"Not familiar with Kubernetes"`) from earning positive skill or experience credit while preserving affirmative evidence.
+  - *Context-aware GCP disambiguation:* `isLikelyClinicalGcp` prevents clinical-trial `GCP` (Good Clinical Practice) from matching Google Cloud Platform when clinical markers are present without corroborating cloud/tech markers, while preserving legitimate cloud and healthcare-tech engineers.
+- **Phase C — Exact SQL Cosine & Freshness Consistency (P1 & P2):**
+  - **P1:** Added `embeddingHash` selection and `resolveFreshCandidateScalarEmbedding` validation to `GET /api/jobs/:jobId/matches` and `GET /api/jobs/:jobId/applications`, aligning candidate freshness enforcement across all matching endpoints.
+  - **P2:** Replaced fetching full 768-float `embedding` arrays across every result row with exact PostgreSQL scalar cosine projection (`buildExactCosineSimilaritySql`: `1 - (embedding <=> $vec::vector)` gated by `status = 'ready'`, matching `embedding_model`, and `embedding IS NOT NULL`). Only a single reference vector is fetched where required (e.g., target job in `/matches` & `/applications`, or requesting candidate in empty-query recommendations).
+  - Verified SQL/JS cosine parity directly against `pgvector 0.8.7` (maximum absolute difference: **`3.815e-8`**, within float32 rounding) and end-to-end API ranking parity across `/matches`, `/applications`, and `/candidates/search`. Pending, failed, missing, stale, and wrong-model embeddings safely fall back to deterministic scoring.
+- **Database Isolation & Verification:**
+  - Added fail-closed `server/src/config/dbIsolation.ts` (`TEST_DATABASE_URL` required, never falls back to `DATABASE_URL`, rejects identical normalized Neon endpoints including `-pooler` vs direct URLs, and fails closed if `DATABASE_URL` is missing or malformed).
+  - Final M10 suite: **40/40 passing** (`tests/db_isolation_guard.test.ts` 5/5, `tests/m10_search_normalization.test.ts` 14/14, `tests/m10_phase_c_sql_cosine.test.ts` 4/4, `tests/m10_phase2.test.ts` 6/6, `tests/m10_phase3.test.ts` 11/11), plus `npm.cmd run typecheck` and `npm.cmd run build` passing.
+  - All database-dependent Phase C tests ran exclusively against the isolated **`hireflow-test`** Neon branch. **Production Neon was not connected to or modified during Phase C tests.**
+- **Deferred Work (Not Implemented):**
+  - **P3:** HNSW top-K ANN retrieval (with `hnsw.iterative_scan` and fallback unioning for non-embedded/explicit-match rows).
+  - **P4:** Candidate partial HNSW index predicate updates (adding `is_discoverable = true AND availability <> 'not_looking'` and optionally `embedding_status = 'ready'`).
+  - Large-scale seeded recall/latency benchmarks justifying when to switch from exact SQL cosine to HNSW ANN retrieval.
+- **Known Unresolved Limitations:** Documented in [`README.md#limitations`](README.md#limitations) (sparse-profile centroid inflation, `ILIKE` substring matching risks in structured SQL skill filters, and limited synthetic evaluation coverage).
 
 ## Completed Work (M9 — Application Pipeline & Audit Trail)
 - **Phase 1 (Schema & Migration):** Extended `application_status` enum (`applied`, `shortlisted`, `interviewing`, `offered`, `rejected`, `withdrawn`) and created `application_status_history` (`application_id` `ON DELETE CASCADE`, nullable `previous_status`, `new_status`, `changed_by_user_id` `ON DELETE SET NULL`, `note`, `created_at`, index on `(application_id, created_at)`) via Migration `0010_common_sugar_man.sql` (including idempotent backfill of initial `applied` entries).
@@ -89,8 +122,9 @@
 - Verified `npm.cmd install`, `npm.cmd run typecheck`, `npm.cmd run build`, and live `/api/health` communication (both direct `localhost:5000/api/health` and Vite-proxied `localhost:5173/api/health` returned HTTP `200`).
 
 ## Pending Work
-- User approval on unresolved architecture/service decisions below before database, auth, and storage integration.
-- **M2+:** Database (Neon + Drizzle), HTTP-only cookie auth, profiles/resume parsing, matching, applications, messaging, offers, and deployment.
+- **M11 (Next Pending Milestone):** Resume Upload, Parsing & Structured Profile Extraction (plus unresolved file-storage provider selection below).
+- **Deferred M10 Scale Optimization:** HNSW top-K ANN retrieval (P3), candidate partial HNSW predicate updates (P4), and recall/latency benchmarking at scale.
+- **Remaining Milestones:** Calendar/interview reminders, secure PDF offer-letter generation + auto-closure on acceptance, and final deployment.
 
 ---
 
@@ -120,7 +154,7 @@
    - **Supabase Storage Free Tier** (1 GB free, no credit card required), OR
    - **Cloudinary Free Tier** (raw/PDF storage, no credit card required), OR
    - **PostgreSQL `bytea`** inside Neon (simplest setup, zero extra service, but shares Neon's 1 GB storage cap).
-3. **Primary AI Provider:** Confirm whether you have/can create a **Google AI Studio (Gemini API) Free Tier** key in your region without billing enabled, or prefer another free-tier API (e.g., **Groq** / **Hugging Face Inference API**).
+3. **Primary AI Provider:** **Google AI Studio (Gemini API)** configured locally (`gemini-embedding-001`, 768 dims) for M10 semantic embeddings with deterministic fallback. Confirm provider reuse/limits for M11 resume extraction.
 4. **Email Notifications:** Confirm whether **in-app notifications + `.ics` / Google Calendar links** are sufficient for ₹0, or if you also want a free-tier email adapter (e.g., **Brevo** 300/day free or **Resend** sandbox) — noting that custom sender domains are paid.
 5. **Repository Layout & Package Manager:** Resolved for M1 as `client/` + `server/` using **npm workspaces** (`npm.cmd` in restricted Windows PowerShell environments).
   

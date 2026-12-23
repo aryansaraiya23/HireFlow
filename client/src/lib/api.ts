@@ -138,6 +138,18 @@ export interface ExperienceEntry {
   description?: string;
 }
 
+export type CandidateAvailability =
+  | 'actively_looking'
+  | 'open_to_opportunities'
+  | 'not_looking';
+
+export interface CandidateAvailabilitySettings {
+  availability: CandidateAvailability;
+  isDiscoverable: boolean;
+  allowInvitations: boolean;
+  availabilityUpdatedAt: string;
+}
+
 export interface CandidateProfile {
   id: string;
   userId: string;
@@ -153,6 +165,10 @@ export interface CandidateProfile {
   portfolioUrl: string | null;
   linkedinUrl: string | null;
   githubUrl: string | null;
+  availability: CandidateAvailability;
+  isDiscoverable: boolean;
+  allowInvitations: boolean;
+  availabilityUpdatedAt: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -393,6 +409,29 @@ export interface CompanyJobItem {
   applicantCount: number;
 }
 
+export interface MatchExperienceFit {
+  status: 'strong_fit' | 'under_qualified' | 'over_qualified' | 'unspecified';
+  candidateYears: number | null;
+  requiredMinYears: number;
+  requiredMaxYears: number | null;
+  summary: string;
+}
+
+export interface MatchExplanation {
+  matchScore: number;
+  mode: 'hybrid' | 'deterministic';
+  semanticScore: number | null;
+  rawCosineSimilarity?: number | null;
+  profileCompleteness?: number;
+  skillScore: number;
+  experienceScore?: number;
+  matchedSkills: string[];
+  missingSkills: string[];
+  experienceFit?: MatchExperienceFit;
+  experienceYears?: number | null;
+  evidence: string[];
+}
+
 export interface JobSearchItem {
   id: string;
   title: string;
@@ -410,6 +449,7 @@ export interface JobSearchItem {
   status: JobStatus;
   publishedAt: string | null;
   createdAt: string;
+  match?: MatchExplanation;
   company: {
     id: string;
     name: string;
@@ -439,6 +479,7 @@ export interface SearchJobsParams {
   skill?: string;
   minExp?: number;
   maxExp?: number;
+  mode?: 'keyword' | 'semantic';
   page?: number;
   limit?: number;
 }
@@ -493,6 +534,7 @@ export interface JobApplicantItem {
   portfolioUrl: string | null;
   linkedinUrl: string | null;
   githubUrl: string | null;
+  match?: MatchExplanation;
 }
 
 export function searchJobs(params: SearchJobsParams = {}): Promise<{
@@ -507,6 +549,7 @@ export function searchJobs(params: SearchJobsParams = {}): Promise<{
   if (params.skill?.trim()) qs.set('skill', params.skill.trim());
   if (params.minExp !== undefined) qs.set('minExp', String(params.minExp));
   if (params.maxExp !== undefined) qs.set('maxExp', String(params.maxExp));
+  if (params.mode) qs.set('mode', params.mode);
   if (params.page) qs.set('page', String(params.page));
   if (params.limit) qs.set('limit', String(params.limit));
   const query = qs.toString();
@@ -550,11 +593,18 @@ export function closeJob(jobId: string): Promise<{ job: CompanyJobItem }> {
   });
 }
 
-export function fetchJobApplications(jobId: string): Promise<{
+export function fetchJobApplications(
+  jobId: string,
+  params: { sortBy?: 'appliedAt' | 'matchScore' | 'status'; order?: 'asc' | 'desc' } = {},
+): Promise<{
   job: { id: string; title: string; status: JobStatus };
   applications: JobApplicantItem[];
 }> {
-  return apiRequest(`/jobs/${jobId}/applications`);
+  const qs = new URLSearchParams();
+  if (params.sortBy) qs.set('sortBy', params.sortBy);
+  if (params.order) qs.set('order', params.order);
+  const query = qs.toString();
+  return apiRequest(`/jobs/${jobId}/applications${query ? `?${query}` : ''}`);
 }
 
 export function applyToJob(
@@ -909,5 +959,173 @@ export function deleteAllNotifications(): Promise<{
 }> {
   return apiRequest('/notifications', {
     method: 'DELETE',
+  });
+}
+
+// --- M10 Availability, Candidate Discovery, Matching & Invitations ---
+
+export function fetchMyCandidateAvailability(): Promise<CandidateAvailabilitySettings> {
+  return apiRequest('/profiles/candidate/me/availability');
+}
+
+export function updateMyCandidateAvailability(payload: {
+  availability?: CandidateAvailability;
+  isDiscoverable?: boolean;
+  allowInvitations?: boolean;
+}): Promise<CandidateAvailabilitySettings> {
+  return apiRequest('/profiles/candidate/me/availability', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface DiscoverableCandidateItem {
+  userId: string;
+  fullName: string;
+  location: string;
+  summary: string;
+  skills: string[];
+  experience: ExperienceEntry[];
+  education: EducationEntry[];
+  portfolioUrl: string | null;
+  linkedinUrl: string | null;
+  githubUrl: string | null;
+  availability: Exclude<CandidateAvailability, 'not_looking'>;
+  allowInvitations: boolean;
+  availabilityUpdatedAt: string;
+  match: MatchExplanation | null;
+}
+
+export interface JobMatchCandidateItem extends DiscoverableCandidateItem {
+  alreadyApplied: boolean;
+  pendingInvitationId: string | null;
+  match: MatchExplanation;
+}
+
+export function searchCandidates(params: {
+  q?: string;
+  skills?: string;
+  location?: string;
+  minExp?: number;
+  maxExp?: number;
+  availability?: 'actively_looking' | 'open_to_opportunities' | '';
+  page?: number;
+  limit?: number;
+} = {}): Promise<{
+  candidates: DiscoverableCandidateItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.skills?.trim()) qs.set('skills', params.skills.trim());
+  if (params.location?.trim()) qs.set('location', params.location.trim());
+  if (params.minExp !== undefined) qs.set('minExp', String(params.minExp));
+  if (params.maxExp !== undefined) qs.set('maxExp', String(params.maxExp));
+  if (params.availability) qs.set('availability', params.availability);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return apiRequest(`/candidates/search${query ? `?${query}` : ''}`);
+}
+
+export function fetchJobMatches(
+  jobId: string,
+  params: {
+    availability?: 'actively_looking' | 'open_to_opportunities' | '';
+    page?: number;
+    limit?: number;
+  } = {},
+): Promise<{
+  job: { id: string; title: string; status: JobStatus };
+  matches: JobMatchCandidateItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}> {
+  const qs = new URLSearchParams();
+  if (params.availability) qs.set('availability', params.availability);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return apiRequest(`/jobs/${jobId}/matches${query ? `?${query}` : ''}`);
+}
+
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'expired';
+
+export interface CandidateInvitationItem {
+  id: string;
+  status: InvitationStatus;
+  message: string | null;
+  respondedAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  job: {
+    id: string;
+    title: string;
+    location: string;
+    workMode: WorkMode;
+    employmentType: EmploymentType;
+    status: JobStatus;
+  };
+  company: {
+    id: string;
+    name: string;
+    slug: string;
+    industry: string;
+  };
+  invitedBy: { fullName: string } | null;
+}
+
+export interface RecruiterInvitationItem {
+  id: string;
+  status: InvitationStatus;
+  message: string | null;
+  respondedAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  job: {
+    id: string;
+    title: string;
+    status: JobStatus;
+  };
+  candidate: {
+    userId: string;
+    fullName: string;
+  };
+}
+
+export function sendJobInvitation(payload: {
+  jobId: string;
+  candidateUserId: string;
+  message?: string | null;
+}): Promise<{ invitation: { id: string; status: InvitationStatus; expiresAt: string } }> {
+  return apiRequest('/invitations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMyInvitations(): Promise<{ invitations: CandidateInvitationItem[] }> {
+  return apiRequest('/invitations/me');
+}
+
+export function fetchCompanyInvitations(params: {
+  jobId?: string;
+  status?: InvitationStatus;
+} = {}): Promise<{ invitations: RecruiterInvitationItem[] }> {
+  const qs = new URLSearchParams();
+  if (params.jobId) qs.set('jobId', params.jobId);
+  if (params.status) qs.set('status', params.status);
+  const query = qs.toString();
+  return apiRequest(`/invitations/company${query ? `?${query}` : ''}`);
+}
+
+export function respondToInvitation(
+  invitationId: string,
+  action: 'accept' | 'decline',
+): Promise<{ invitation: { id: string; status: InvitationStatus; respondedAt: string | null } }> {
+  return apiRequest(`/invitations/${invitationId}/respond`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action }),
   });
 }

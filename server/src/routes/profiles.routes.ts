@@ -12,6 +12,10 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import {
+  computeCandidateCanonicalHash,
+  triggerCandidateEmbeddingSync,
+} from '../services/embedding.service.js';
 
 export const profilesRouter = Router();
 
@@ -80,7 +84,28 @@ const candidateProfileSchema = z.object({
   portfolioUrl: optionalUrlSchema,
   linkedinUrl: optionalUrlSchema,
   githubUrl: optionalUrlSchema,
+  availability: z
+    .enum(['actively_looking', 'open_to_opportunities', 'not_looking'])
+    .optional(),
+  isDiscoverable: z.boolean().optional(),
+  allowInvitations: z.boolean().optional(),
 });
+
+const availabilityUpdateSchema = z
+  .object({
+    availability: z
+      .enum(['actively_looking', 'open_to_opportunities', 'not_looking'])
+      .optional(),
+    isDiscoverable: z.boolean().optional(),
+    allowInvitations: z.boolean().optional(),
+  })
+  .refine(
+    (data) =>
+      data.availability !== undefined ||
+      data.isDiscoverable !== undefined ||
+      data.allowInvitations !== undefined,
+    { message: 'Provide at least one availability or privacy preference field to update.' },
+  );
 
 const recruiterProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
@@ -114,6 +139,10 @@ function serializeCandidateProfile(profile: CandidateProfileRow, user: UserRow) 
     portfolioUrl: profile.portfolioUrl,
     linkedinUrl: profile.linkedinUrl,
     githubUrl: profile.githubUrl,
+    availability: profile.availability,
+    isDiscoverable: profile.isDiscoverable,
+    allowInvitations: profile.allowInvitations,
+    availabilityUpdatedAt: profile.availabilityUpdatedAt,
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
   };
@@ -211,12 +240,28 @@ async function upsertMyCandidateProfileHandler(
       }
 
       const [existing] = await tx
-        .select({ id: candidateProfiles.id })
+        .select({
+          id: candidateProfiles.id,
+          availability: candidateProfiles.availability,
+          embeddingHash: candidateProfiles.embeddingHash,
+        })
         .from(candidateProfiles)
         .where(eq(candidateProfiles.userId, userId))
         .limit(1);
 
+      const now = new Date();
       if (existing) {
+        const availabilityChanged =
+          data.availability !== undefined && data.availability !== existing.availability;
+        const nextSemanticHash = computeCandidateCanonicalHash({
+          location: data.location,
+          summary: data.summary,
+          skills: data.skills,
+          experience: data.experience,
+          education: data.education,
+        });
+        const semanticContentChanged = existing.embeddingHash !== nextSemanticHash;
+
         const [updated] = await tx
           .update(candidateProfiles)
           .set({
@@ -230,7 +275,21 @@ async function upsertMyCandidateProfileHandler(
             portfolioUrl: data.portfolioUrl,
             linkedinUrl: data.linkedinUrl,
             githubUrl: data.githubUrl,
-            updatedAt: new Date(),
+            ...(data.availability !== undefined ? { availability: data.availability } : {}),
+            ...(data.isDiscoverable !== undefined ? { isDiscoverable: data.isDiscoverable } : {}),
+            ...(data.allowInvitations !== undefined
+              ? { allowInvitations: data.allowInvitations }
+              : {}),
+            ...(availabilityChanged ? { availabilityUpdatedAt: now } : {}),
+            ...(semanticContentChanged
+              ? {
+                  embedding: null,
+                  embeddingHash: null,
+                  embeddingModel: null,
+                  embeddingStatus: 'pending' as const,
+                }
+              : {}),
+            updatedAt: now,
           })
           .where(eq(candidateProfiles.userId, userId))
           .returning();
@@ -252,11 +311,17 @@ async function upsertMyCandidateProfileHandler(
           portfolioUrl: data.portfolioUrl,
           linkedinUrl: data.linkedinUrl,
           githubUrl: data.githubUrl,
+          availability: data.availability ?? 'not_looking',
+          isDiscoverable: data.isDiscoverable ?? false,
+          allowInvitations: data.allowInvitations ?? false,
+          availabilityUpdatedAt: now,
         })
         .returning();
 
       return { user: updatedUser, profile: created, created: true };
     });
+
+    triggerCandidateEmbeddingSync(userId, { resyncIfContentChanged: true });
 
     res.status(result.created ? 201 : 200).json({
       success: true,
@@ -378,10 +443,124 @@ async function upsertMyRecruiterProfileHandler(
   }
 }
 
+async function getMyCandidateAvailabilityHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const db = getDb();
+    const userId = req.user!.userId;
+
+    const [profile] = await db
+      .select({
+        availability: candidateProfiles.availability,
+        isDiscoverable: candidateProfiles.isDiscoverable,
+        allowInvitations: candidateProfiles.allowInvitations,
+        availabilityUpdatedAt: candidateProfiles.availabilityUpdatedAt,
+      })
+      .from(candidateProfiles)
+      .where(eq(candidateProfiles.userId, userId))
+      .limit(1);
+
+    if (!profile) {
+      throw new AppError(
+        'Create your candidate profile before managing availability preferences.',
+        404,
+        'PROFILE_NOT_FOUND',
+      );
+    }
+
+    res.status(200).json({
+      success: true,
+      data: profile,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateMyCandidateAvailabilityHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const parsed = availabilityUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid availability input.';
+      throw new AppError(firstIssue, 400, 'VALIDATION_ERROR');
+    }
+
+    const db = getDb();
+    const userId = req.user!.userId;
+    const data = parsed.data;
+
+    const [existing] = await db
+      .select({
+        id: candidateProfiles.id,
+        availability: candidateProfiles.availability,
+      })
+      .from(candidateProfiles)
+      .where(eq(candidateProfiles.userId, userId))
+      .limit(1);
+
+    if (!existing) {
+      throw new AppError(
+        'Create your candidate profile before updating availability preferences.',
+        404,
+        'PROFILE_NOT_FOUND',
+      );
+    }
+
+    const now = new Date();
+    const availabilityChanged =
+      data.availability !== undefined && data.availability !== existing.availability;
+
+    const [updated] = await db
+      .update(candidateProfiles)
+      .set({
+        ...(data.availability !== undefined ? { availability: data.availability } : {}),
+        ...(data.isDiscoverable !== undefined ? { isDiscoverable: data.isDiscoverable } : {}),
+        ...(data.allowInvitations !== undefined
+          ? { allowInvitations: data.allowInvitations }
+          : {}),
+        ...(availabilityChanged ? { availabilityUpdatedAt: now } : {}),
+        updatedAt: now,
+      })
+      .where(eq(candidateProfiles.userId, userId))
+      .returning({
+        availability: candidateProfiles.availability,
+        isDiscoverable: candidateProfiles.isDiscoverable,
+        allowInvitations: candidateProfiles.allowInvitations,
+        availabilityUpdatedAt: candidateProfiles.availabilityUpdatedAt,
+      });
+
+    res.status(200).json({
+      success: true,
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 // Candidate profile routes
 profilesRouter.get('/candidate/me', requireAuth, requireRole('candidate'), getMyCandidateProfileHandler);
 profilesRouter.post('/candidate/me', requireAuth, requireRole('candidate'), upsertMyCandidateProfileHandler);
 profilesRouter.put('/candidate/me', requireAuth, requireRole('candidate'), upsertMyCandidateProfileHandler);
+profilesRouter.get(
+  '/candidate/me/availability',
+  requireAuth,
+  requireRole('candidate'),
+  getMyCandidateAvailabilityHandler,
+);
+profilesRouter.patch(
+  '/candidate/me/availability',
+  requireAuth,
+  requireRole('candidate'),
+  updateMyCandidateAvailabilityHandler,
+);
 profilesRouter.get(
   '/candidate/:userId',
   requireAuth,

@@ -15,12 +15,14 @@ import {
   Phone,
   Plus,
   Save,
+  ShieldCheck,
   Trash2,
   User,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { DeleteAccountModal } from '../../components/auth/DeleteAccountModal';
 import { FormField } from '../../components/auth/FormField';
+import { AvailabilityBadge } from '../../components/matching/MatchInsightsUI';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
 import { useAuth } from '../../context/AuthContext';
@@ -28,6 +30,8 @@ import {
   ApiClientError,
   fetchMyCandidateProfile,
   saveMyCandidateProfile,
+  updateMyCandidateAvailability,
+  type CandidateAvailability,
   type CandidateProfile,
   type EducationEntry,
   type ExperienceEntry,
@@ -83,6 +87,31 @@ export function CandidateProfilePage() {
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | null>>({});
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [isSavingAvailability, setIsSavingAvailability] = useState(false);
+  const [availabilityMessage, setAvailabilityMessage] = useState<string | null>(null);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
+
+  const handleAvailabilityChange = async (payload: {
+    availability?: CandidateAvailability;
+    isDiscoverable?: boolean;
+    allowInvitations?: boolean;
+  }) => {
+    if (!profile || isSavingAvailability) return;
+    setIsSavingAvailability(true);
+    setAvailabilityError(null);
+    setAvailabilityMessage(null);
+    try {
+      const updated = await updateMyCandidateAvailability(payload);
+      setProfile((prev) => (prev ? { ...prev, ...updated } : prev));
+      setAvailabilityMessage('Availability & privacy preferences updated.');
+    } catch (err) {
+      setAvailabilityError(
+        err instanceof Error ? err.message : 'Unable to update availability preferences.',
+      );
+    } finally {
+      setIsSavingAvailability(false);
+    }
+  };
 
   const populateForm = (p: CandidateProfile | null, fallbackName: string) => {
     setFullName(p?.fullName ?? fallbackName);
@@ -427,6 +456,101 @@ export function CandidateProfilePage() {
                     ))}
                   </ul>
                 )}
+              </section>
+
+              {/* Optional Availability & Discovery Preferences */}
+              <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-indigo-600" />
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Availability &amp; Discovery Preferences (Optional)
+                    </h2>
+                  </div>
+                  <AvailabilityBadge availability={profile.availability} />
+                </div>
+                <p className="mt-1 text-xs text-slate-600">
+                  Control whether recruiters can discover your profile and invite you to apply.
+                  These settings are optional and never required to browse or apply for jobs.
+                </p>
+
+                {availabilityError && (
+                  <p className="mt-2 text-xs font-medium text-rose-600">{availabilityError}</p>
+                )}
+                {availabilityMessage && (
+                  <p className="mt-2 text-xs font-medium text-emerald-700">{availabilityMessage}</p>
+                )}
+
+                <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="cand-availability"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Job Search Status
+                    </label>
+                    <select
+                      id="cand-availability"
+                      disabled={isSavingAvailability}
+                      value={profile.availability}
+                      onChange={(e) =>
+                        void handleAvailabilityChange({
+                          availability: e.target.value as CandidateAvailability,
+                        })
+                      }
+                      className="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+                    >
+                      <option value="actively_looking">Actively looking</option>
+                      <option value="open_to_opportunities">Open to opportunities</option>
+                      <option value="not_looking">Not looking</option>
+                    </select>
+                  </div>
+
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                    <input
+                      type="checkbox"
+                      disabled={isSavingAvailability}
+                      checked={profile.isDiscoverable}
+                      onChange={(e) =>
+                        void handleAvailabilityChange({ isDiscoverable: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span className="text-xs">
+                      <span className="block font-semibold text-slate-800">
+                        Discoverable by recruiters
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Show profile in recruiter search (never exposes email/phone).
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                    <input
+                      type="checkbox"
+                      disabled={isSavingAvailability}
+                      checked={profile.allowInvitations}
+                      onChange={(e) =>
+                        void handleAvailabilityChange({ allowInvitations: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span className="text-xs">
+                      <span className="block font-semibold text-slate-800">
+                        Allow job invitations
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Let recruiters invite you to open company roles.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                <p className="mt-3 text-[11px] text-slate-500">
+                  Availability last updated:{' '}
+                  {new Date(profile.availabilityUpdatedAt).toLocaleString()}
+                </p>
               </section>
             </div>
           </div>

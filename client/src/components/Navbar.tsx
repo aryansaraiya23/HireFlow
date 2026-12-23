@@ -87,6 +87,12 @@ export function Navbar() {
                   >
                     Applications
                   </Link>
+                  <Link
+                    to="/candidate/invitations"
+                    className={navLinkClass(location.pathname === '/candidate/invitations')}
+                  >
+                    Invitations
+                  </Link>
                 </>
               )}
               {user.role === 'recruiter' && (
@@ -102,6 +108,12 @@ export function Navbar() {
                     className={navLinkClass(location.pathname.startsWith('/recruiter/jobs'))}
                   >
                     Jobs
+                  </Link>
+                  <Link
+                    to="/recruiter/candidates"
+                    className={navLinkClass(location.pathname === '/recruiter/candidates')}
+                  >
+                    Discover
                   </Link>
                 </>
               )}
@@ -222,6 +234,13 @@ export function Navbar() {
                     >
                       Applications
                     </Link>
+                    <Link
+                      to="/candidate/invitations"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname === '/candidate/invitations')}
+                    >
+                      Invitations
+                    </Link>
                   </>
                 )}
                 {user.role === 'recruiter' && (
@@ -239,6 +258,13 @@ export function Navbar() {
                       className={navLinkClass(location.pathname.startsWith('/recruiter/jobs'))}
                     >
                       Jobs
+                    </Link>
+                    <Link
+                      to="/recruiter/candidates"
+                      onClick={() => setMobileOpen(false)}
+                      className={navLinkClass(location.pathname === '/recruiter/candidates')}
+                    >
+                      Discover
                     </Link>
                   </>
                 )}

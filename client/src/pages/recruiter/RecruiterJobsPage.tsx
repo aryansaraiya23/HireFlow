@@ -8,6 +8,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -521,6 +522,14 @@ export function RecruiterJobsPage() {
                         >
                           <Users className="h-3.5 w-3.5" />
                           Applicants ({job.applicantCount})
+                        </Link>
+
+                        <Link
+                          to={`/recruiter/jobs/${job.id}/matches`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Find Matching Candidates
                         </Link>
 
                         {job.status !== 'closed' && (

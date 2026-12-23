@@ -7,10 +7,16 @@ import {
   Loader2,
   MapPin,
   Search,
+  Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
+import {
+  MatchEvidencePanel,
+  MatchScoreBadge,
+} from '../../components/matching/MatchInsightsUI';
+import { useAuth } from '../../context/AuthContext';
 import {
   searchJobs,
   type EmploymentType,
@@ -32,6 +38,7 @@ const EMPLOYMENT_LABELS: Record<EmploymentType, string> = {
 };
 
 export function JobsBoardPage() {
+  const { user } = useAuth();
   const [jobs, setJobs] = useState<JobSearchItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -39,6 +46,7 @@ export function JobsBoardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [mode, setMode] = useState<'keyword' | 'semantic'>('keyword');
   const [q, setQ] = useState('');
   const [location, setLocation] = useState('');
   const [workMode, setWorkMode] = useState<WorkMode | ''>('');
@@ -46,7 +54,7 @@ export function JobsBoardPage() {
   const [skill, setSkill] = useState('');
 
   const loadJobs = useCallback(
-    async (targetPage: number) => {
+    async (targetPage: number, targetMode: 'keyword' | 'semantic' = mode) => {
       setIsLoading(true);
       setError(null);
       try {
@@ -56,6 +64,7 @@ export function JobsBoardPage() {
           workMode,
           employmentType,
           skill,
+          mode: targetMode,
           page: targetPage,
           limit: 20,
         });
@@ -69,7 +78,7 @@ export function JobsBoardPage() {
         setIsLoading(false);
       }
     },
-    [q, location, workMode, employmentType, skill],
+    [q, location, workMode, employmentType, skill, mode],
   );
 
   useEffect(() => {
@@ -94,12 +103,61 @@ export function JobsBoardPage() {
     <div className="flex min-h-screen flex-col bg-slate-50">
       <Navbar />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Open Opportunities</h1>
-          <p className="mt-1.5 text-sm text-slate-600">
-            Browse published roles across verified HireFlow companies.
-          </p>
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Open Opportunities</h1>
+            <p className="mt-1.5 text-sm text-slate-600">
+              Browse published roles across verified HireFlow companies.
+            </p>
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('keyword');
+                void loadJobs(1, 'keyword');
+              }}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                mode === 'keyword'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Keyword Search
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('semantic');
+                void loadJobs(1, 'semantic');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                mode === 'semantic'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {user?.role === 'candidate' ? 'Recommended & Semantic' : 'Semantic Search'}
+            </button>
+          </div>
         </div>
+
+        {mode === 'semantic' && (
+          <div className="mb-6 flex items-start gap-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs text-indigo-900">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+            <div>
+              <strong>
+                {q.trim()
+                  ? 'Semantic Query Ranking'
+                  : 'Personalized Profile Recommendations'}
+              </strong>{' '}
+              — Jobs below are ranked by semantic relevance, required skill overlap, and
+              experience fit rather than publish date.
+            </div>
+          </div>
+        )}
 
         {/* Search & Filters */}
         <form
@@ -221,6 +279,12 @@ export function JobsBoardPage() {
 
                     <h2 className="mt-2 text-lg font-bold text-slate-900">{job.title}</h2>
 
+                    {job.match && (
+                      <div className="mt-2">
+                        <MatchScoreBadge match={job.match} />
+                      </div>
+                    )}
+
                     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="h-3.5 w-3.5" />
@@ -255,6 +319,7 @@ export function JobsBoardPage() {
                       </span>
                     ))}
                   </div>
+                  {job.match && <MatchEvidencePanel match={job.match} />}
                 </Link>
               ))}
             </div>

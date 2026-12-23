@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -12,6 +13,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 export interface EducationEntry {
@@ -55,34 +57,72 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const candidateProfiles = pgTable('candidate_profiles', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .unique()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  phone: text('phone'),
-  location: text('location').notNull(),
-  summary: text('summary').notNull(),
-  skills: text('skills')
-    .array()
-    .notNull()
-    .default(sql`'{}'::text[]`),
-  education: jsonb('education')
-    .$type<EducationEntry[]>()
-    .notNull()
-    .default(sql`'[]'::jsonb`),
-  experience: jsonb('experience')
-    .$type<ExperienceEntry[]>()
-    .notNull()
-    .default(sql`'[]'::jsonb`),
-  resumeUrl: text('resume_url'),
-  portfolioUrl: text('portfolio_url'),
-  linkedinUrl: text('linkedin_url'),
-  githubUrl: text('github_url'),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const embeddingStatusEnum = pgEnum('embedding_status', ['pending', 'ready', 'failed']);
+export const candidateAvailabilityEnum = pgEnum('candidate_availability', [
+  'actively_looking',
+  'open_to_opportunities',
+  'not_looking',
+]);
+export const invitationStatusEnum = pgEnum('invitation_status', [
+  'pending',
+  'accepted',
+  'declined',
+  'expired',
+]);
+
+export const candidateProfiles = pgTable(
+  'candidate_profiles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    phone: text('phone'),
+    location: text('location').notNull(),
+    summary: text('summary').notNull(),
+    skills: text('skills')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    education: jsonb('education')
+      .$type<EducationEntry[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    experience: jsonb('experience')
+      .$type<ExperienceEntry[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    resumeUrl: text('resume_url'),
+    portfolioUrl: text('portfolio_url'),
+    linkedinUrl: text('linkedin_url'),
+    githubUrl: text('github_url'),
+    availability: candidateAvailabilityEnum('availability')
+      .notNull()
+      .default('not_looking'),
+    isDiscoverable: boolean('is_discoverable').notNull().default(false),
+    allowInvitations: boolean('allow_invitations').notNull().default(false),
+    availabilityUpdatedAt: timestamp('availability_updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    embedding: vector('embedding', { dimensions: 768 }),
+    embeddingHash: text('embedding_hash'),
+    embeddingModel: text('embedding_model'),
+    embeddingStatus: embeddingStatusEnum('embedding_status').notNull().default('pending'),
+    embeddingUpdatedAt: timestamp('embedding_updated_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('candidate_profiles_availability_discoverable_idx').on(
+      table.availability,
+      table.isDiscoverable,
+    ),
+    index('candidate_profiles_embedding_hnsw_idx')
+      .using('hnsw', table.embedding.op('vector_cosine_ops'))
+      .where(sql`${table.embedding} IS NOT NULL`),
+  ],
+);
 
 export const recruiterProfiles = pgTable('recruiter_profiles', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -168,6 +208,7 @@ export const conversationTypeEnum = pgEnum('conversation_type', [
 export const notificationTypeEnum = pgEnum('notification_type', [
   'new_message',
   'application_update',
+  'job_invitation',
   'system',
 ]);
 
@@ -197,6 +238,11 @@ export const jobs = pgTable(
       .default(sql`'{}'::text[]`),
     totalVacancies: integer('total_vacancies').notNull().default(1),
     status: jobStatusEnum('status').notNull().default('draft'),
+    embedding: vector('embedding', { dimensions: 768 }),
+    embeddingHash: text('embedding_hash'),
+    embeddingModel: text('embedding_model'),
+    embeddingStatus: embeddingStatusEnum('embedding_status').notNull().default('pending'),
+    embeddingUpdatedAt: timestamp('embedding_updated_at', { withTimezone: true }),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -215,9 +261,13 @@ export const jobs = pgTable(
       sql`${table.salaryMin} IS NULL OR ${table.salaryMax} IS NULL OR ${table.salaryMax} >= ${table.salaryMin}`,
     ),
     check('jobs_total_vacancies_min_one', sql`${table.totalVacancies} >= 1`),
+    uniqueIndex('jobs_id_company_uidx').on(table.id, table.companyId),
     index('jobs_company_status_idx').on(table.companyId, table.status),
     index('jobs_status_created_idx').on(table.status, table.createdAt),
     index('jobs_work_mode_type_idx').on(table.workMode, table.employmentType),
+    index('jobs_open_embedding_hnsw_idx')
+      .using('hnsw', table.embedding.op('vector_cosine_ops'))
+      .where(sql`${table.status} = 'open' AND ${table.embedding} IS NOT NULL`),
   ],
 );
 
@@ -366,6 +416,53 @@ export const notifications = pgTable(
   ],
 );
 
+export const jobInvitations = pgTable(
+  'job_invitations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobs.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    candidateUserId: uuid('candidate_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    invitedByUserId: uuid('invited_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    message: text('message'),
+    status: invitationStatusEnum('status').notNull().default('pending'),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true })
+      .default(sql`now() + interval '30 days'`)
+      .notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.jobId, table.companyId],
+      foreignColumns: [jobs.id, jobs.companyId],
+      name: 'job_invitations_job_company_fk',
+    }).onDelete('cascade'),
+    uniqueIndex('job_invitations_pending_uidx')
+      .on(table.jobId, table.candidateUserId)
+      .where(sql`${table.status} = 'pending'`),
+    index('job_invitations_candidate_status_created_idx').on(
+      table.candidateUserId,
+      table.status,
+      table.createdAt,
+    ),
+    index('job_invitations_company_job_status_idx').on(table.companyId, table.jobId, table.status),
+  ],
+);
+
+export type EmbeddingStatus = (typeof embeddingStatusEnum.enumValues)[number];
+export type CandidateAvailability = (typeof candidateAvailabilityEnum.enumValues)[number];
+export type InvitationStatus = (typeof invitationStatusEnum.enumValues)[number];
+
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
 export type CompanyMemberRole = (typeof companyMemberRoleEnum.enumValues)[number];
 export type CompanyMemberStatus = (typeof companyMemberStatusEnum.enumValues)[number];
@@ -401,5 +498,7 @@ export type MessageRow = typeof messages.$inferSelect;
 export type NewMessageRow = typeof messages.$inferInsert;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type NewNotificationRow = typeof notifications.$inferInsert;
+export type JobInvitationRow = typeof jobInvitations.$inferSelect;
+export type NewJobInvitationRow = typeof jobInvitations.$inferInsert;
 export type SystemMetadataRow = typeof systemMetadata.$inferSelect;
 export type NewSystemMetadataRow = typeof systemMetadata.$inferInsert;

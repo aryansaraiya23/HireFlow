@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Briefcase, CheckCheck, Loader2, MessageSquare, Trash2 } from 'lucide-react';
+import { Bell, Briefcase, CheckCheck, Loader2, MailPlus, MessageSquare, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useSocket } from '../context/SocketContext';
 import type { AppNotification } from '../lib/api';
@@ -187,6 +187,8 @@ export function NotificationBell() {
                     >
                       {notif.type === 'application_update' ? (
                         <Briefcase className="h-4 w-4" />
+                      ) : notif.type === 'job_invitation' ? (
+                        <MailPlus className="h-4 w-4" />
                       ) : (
                         <MessageSquare className="h-4 w-4" />
                       )}

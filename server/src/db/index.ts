@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
 import { createDnsAwareSocket } from '../config/dns.js';
+import { assertTestDatabaseIsIsolated } from '../config/dbIsolation.js';
 import { env } from '../config/env.js';
 import { AppError } from '../middleware/errorHandler.js';
 import * as schema from './schema.js';
@@ -11,17 +12,37 @@ export type HireFlowDb = NodePgDatabase<typeof schema>;
 let pool: Pool | null = null;
 let dbInstance: HireFlowDb | null = null;
 
-function initPool(): Pool | null {
+function resolveActiveDatabaseUrl(): { url: string | null; errorReason: string | null } {
+  if (process.env.VITEST === 'true' || env.nodeEnv === 'test') {
+    const { testUrl } = assertTestDatabaseIsIsolated(
+      process.env.TEST_DATABASE_URL,
+      process.env.DATABASE_URL,
+    );
+    return { url: testUrl, errorReason: null };
+  }
+
   if (!env.databaseUrl) {
+    const reason = env.databaseUrlRawProvided
+      ? 'DATABASE_URL in server/.env is not a valid postgres:// or postgresql:// URL.'
+      : 'DATABASE_URL is not configured in server/.env.';
+    return { url: null, errorReason: reason };
+  }
+
+  return { url: env.databaseUrl, errorReason: null };
+}
+
+function initPool(): Pool | null {
+  const { url } = resolveActiveDatabaseUrl();
+  if (!url) {
     return null;
   }
 
   if (!pool) {
     const poolConfig: PoolConfig = {
-      connectionString: env.databaseUrl,
+      connectionString: url,
       max: 10,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 5_000,
+      connectionTimeoutMillis: 15_000,
       stream: createDnsAwareSocket,
     };
     pool = new Pool(poolConfig);
@@ -35,11 +56,9 @@ function initPool(): Pool | null {
 }
 
 export function getDb(): HireFlowDb {
-  if (!env.databaseUrl) {
-    const reason = env.databaseUrlRawProvided
-      ? 'DATABASE_URL in server/.env is not a valid postgres:// or postgresql:// URL.'
-      : 'DATABASE_URL is not configured in server/.env.';
-    throw new AppError(reason, 503, 'DATABASE_NOT_CONFIGURED');
+  const { url, errorReason } = resolveActiveDatabaseUrl();
+  if (!url) {
+    throw new AppError(errorReason ?? 'DATABASE_URL is not configured.', 503, 'DATABASE_NOT_CONFIGURED');
   }
 
   if (!dbInstance) {
