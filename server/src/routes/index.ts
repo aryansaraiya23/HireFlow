@@ -9,12 +9,14 @@ import { invitationsRouter } from './invitations.routes.js';
 import { jobsRouter } from './jobs.routes.js';
 import { notificationsRouter } from './notifications.routes.js';
 import { profilesRouter } from './profiles.routes.js';
+import { resumesRouter } from './resumes.routes.js';
 
 export const apiRouter = Router();
 
 apiRouter.use('/health', healthRouter);
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/profiles', profilesRouter);
+apiRouter.use('/resumes', resumesRouter);
 apiRouter.use('/companies', companiesRouter);
 apiRouter.use('/candidates', candidatesRouter);
 apiRouter.use('/jobs', jobsRouter);

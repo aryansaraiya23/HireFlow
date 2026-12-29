@@ -85,8 +85,14 @@ export const env: EnvConfig = {
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
 };
 
+export const DEFAULT_GEMINI_RESUME_MODEL = 'gemini-3.5-flash-lite';
+
 export function getGeminiApiKey(): string | null {
   return process.env.GEMINI_API_KEY?.trim() || null;
+}
+
+export function getGeminiResumeModel(): string {
+  return process.env.GEMINI_RESUME_MODEL?.trim() || DEFAULT_GEMINI_RESUME_MODEL;
 }
 
 export function getJwtSecret(): string {

@@ -6,6 +6,7 @@ import {
   applications,
   applicationStatusHistory,
   candidateProfiles,
+  candidateResumes,
   companies,
   companyMembers,
   jobs,
@@ -15,6 +16,7 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { acquireCandidateResumeLock } from '../services/resume.service.js';
 import { emitToUser } from '../socket.js';
 
 export const applicationsRouter = Router();
@@ -154,6 +156,17 @@ applicationsRouter.post(
           );
         }
 
+        // Lock candidate's resume state AFTER locking job row (deadlock-free lock order: jobs -> resume:<userId>)
+        await acquireCandidateResumeLock(tx, candidateUserId);
+
+        const [currentResumeState] = await tx
+          .select({
+            currentResumeVersionId: candidateProfiles.currentResumeVersionId,
+          })
+          .from(candidateProfiles)
+          .where(eq(candidateProfiles.id, profile.id))
+          .limit(1);
+
         const [inserted] = await tx
           .insert(applications)
           .values({
@@ -161,6 +174,7 @@ applicationsRouter.post(
             candidateUserId,
             coverNote,
             resumeUrlSnapshot: profile.resumeUrl,
+            resumeVersionId: currentResumeState?.currentResumeVersionId ?? null,
             status: 'applied',
           })
           .returning();
@@ -246,6 +260,10 @@ applicationsRouter.get(
           version: applications.version,
           coverNote: applications.coverNote,
           resumeUrlSnapshot: applications.resumeUrlSnapshot,
+          uploadedResumeId: candidateResumes.id,
+          uploadedResumeFilename: candidateResumes.originalFilename,
+          uploadedResumeSizeBytes: candidateResumes.sizeBytes,
+          uploadedResumeCreatedAt: candidateResumes.createdAt,
           appliedAt: applications.appliedAt,
           updatedAt: applications.updatedAt,
           job: {
@@ -266,13 +284,41 @@ applicationsRouter.get(
         .from(applications)
         .innerJoin(jobs, eq(applications.jobId, jobs.id))
         .innerJoin(companies, eq(jobs.companyId, companies.id))
+        .leftJoin(
+          candidateResumes,
+          and(
+            eq(candidateResumes.id, applications.resumeVersionId),
+            eq(candidateResumes.candidateUserId, applications.candidateUserId),
+          ),
+        )
         .where(eq(applications.candidateUserId, candidateUserId))
         .orderBy(desc(applications.appliedAt));
+
+      const formatted = rows.map(
+        ({
+          uploadedResumeId,
+          uploadedResumeFilename,
+          uploadedResumeSizeBytes,
+          uploadedResumeCreatedAt,
+          ...rest
+        }) => ({
+          ...rest,
+          uploadedResume:
+            uploadedResumeId && uploadedResumeFilename && uploadedResumeSizeBytes && uploadedResumeCreatedAt
+              ? {
+                  id: uploadedResumeId,
+                  originalFilename: uploadedResumeFilename,
+                  sizeBytes: uploadedResumeSizeBytes,
+                  createdAt: uploadedResumeCreatedAt,
+                }
+              : null,
+        }),
+      );
 
       res.status(200).json({
         success: true,
         data: {
-          applications: rows,
+          applications: formatted,
         },
       });
     } catch (err) {

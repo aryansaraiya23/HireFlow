@@ -16,6 +16,12 @@ import {
   computeCandidateCanonicalHash,
   triggerCandidateEmbeddingSync,
 } from '../services/embedding.service.js';
+import { acquireCandidateResumeLock } from '../services/resume.service.js';
+import {
+  mergeEducationEntries,
+  mergeExperienceEntries,
+  mergeSkills,
+} from '../utils/resumeMerge.js';
 
 export const profilesRouter = Router();
 
@@ -106,6 +112,61 @@ const availabilityUpdateSchema = z
       data.allowInvitations !== undefined,
     { message: 'Provide at least one availability or privacy preference field to update.' },
   );
+
+const resumeSuggestionsSaveSchema = z
+  .object({
+    expectedResumeVersionId: z
+      .string({ message: 'expectedResumeVersionId is required for extraction-based saves.' })
+      .uuid('expectedResumeVersionId must be a valid UUID.'),
+    resumeSuggestions: z
+      .object({
+        summary: z
+          .object({
+            operation: z.literal('replace'),
+            value: z
+              .string()
+              .trim()
+              .min(10, 'Professional summary must be at least 10 characters.')
+              .max(2000),
+          })
+          .strict()
+          .optional(),
+        skills: z
+          .object({
+            operation: z.enum(['replace', 'append']),
+            value: z
+              .array(z.string().trim().min(1).max(60))
+              .min(1, 'Provide at least one skill.')
+              .max(50, 'Maximum 50 skills allowed.'),
+          })
+          .strict()
+          .optional(),
+        experience: z
+          .object({
+            operation: z.enum(['replace', 'append']),
+            value: z.array(experienceEntrySchema).max(20),
+          })
+          .strict()
+          .optional(),
+        education: z
+          .object({
+            operation: z.enum(['replace', 'append']),
+            value: z.array(educationEntrySchema).max(20),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .refine(
+        (s) =>
+          s.summary !== undefined ||
+          s.skills !== undefined ||
+          s.experience !== undefined ||
+          s.education !== undefined,
+        { message: 'Select at least one extracted field to save.' },
+      ),
+  })
+  .strict();
 
 const recruiterProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
@@ -215,6 +276,195 @@ async function upsertMyCandidateProfileHandler(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const rawBody =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const isExtractionSave =
+      'resumeSuggestions' in rawBody || 'expectedResumeVersionId' in rawBody;
+
+    if (isExtractionSave) {
+      const parsed = resumeSuggestionsSaveSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        const firstIssue =
+          parsed.error.issues[0]?.message ?? 'Invalid resume suggestion save payload.';
+        throw new AppError(firstIssue, 400, 'VALIDATION_ERROR');
+      }
+
+      const db = getDb();
+      const userId = req.user!.userId;
+      const { expectedResumeVersionId, resumeSuggestions } = parsed.data;
+
+      const result = await db.transaction(async (tx) => {
+        // Serialize atomically against resume replacement/removal in Phase 2
+        await acquireCandidateResumeLock(tx, userId);
+
+        const [user] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+          throw new AppError('Authenticated user not found.', 401, 'UNAUTHORIZED');
+        }
+
+        const [existing] = await tx
+          .select()
+          .from(candidateProfiles)
+          .where(eq(candidateProfiles.userId, userId))
+          .for('update');
+
+        if (!existing) {
+          throw new AppError(
+            'Create your candidate profile before applying extracted resume suggestions.',
+            404,
+            'PROFILE_NOT_FOUND',
+          );
+        }
+
+        if (existing.currentResumeVersionId !== expectedResumeVersionId) {
+          throw new AppError(
+            'Your current resume has changed or been removed. Please re-run extraction before saving suggestions.',
+            409,
+            'STALE_RESUME_VERSION',
+          );
+        }
+
+        const changedFields: string[] = [];
+        let nextSummary = existing.summary;
+        let nextSkills = existing.skills;
+        let nextExperience = existing.experience;
+        let nextEducation = existing.education;
+
+        if (resumeSuggestions.summary !== undefined) {
+          const proposed = resumeSuggestions.summary.value.trim();
+          if (proposed !== existing.summary) {
+            nextSummary = proposed;
+            changedFields.push('summary');
+          }
+        }
+
+        if (resumeSuggestions.skills !== undefined) {
+          const merged = mergeSkills(
+            existing.skills,
+            resumeSuggestions.skills.value,
+            resumeSuggestions.skills.operation,
+          );
+          if (merged.merged.length > 50) {
+            throw new AppError(
+              'Merged skills exceed the maximum limit of 50 skills.',
+              400,
+              'VALIDATION_ERROR',
+            );
+          }
+          if (merged.merged.length < 1) {
+            throw new AppError('At least one skill is required.', 400, 'VALIDATION_ERROR');
+          }
+          if (merged.changed) {
+            nextSkills = merged.merged;
+            changedFields.push('skills');
+          }
+        }
+
+        if (resumeSuggestions.experience !== undefined) {
+          const merged = mergeExperienceEntries(
+            existing.experience,
+            resumeSuggestions.experience.value,
+            resumeSuggestions.experience.operation,
+          );
+          if (merged.merged.length > 20) {
+            throw new AppError(
+              'Merged experience exceeds the maximum limit of 20 entries.',
+              400,
+              'VALIDATION_ERROR',
+            );
+          }
+          if (merged.changed) {
+            nextExperience = merged.merged;
+            changedFields.push('experience');
+          }
+        }
+
+        if (resumeSuggestions.education !== undefined) {
+          const merged = mergeEducationEntries(
+            existing.education,
+            resumeSuggestions.education.value,
+            resumeSuggestions.education.operation,
+          );
+          if (merged.merged.length > 20) {
+            throw new AppError(
+              'Merged education exceeds the maximum limit of 20 entries.',
+              400,
+              'VALIDATION_ERROR',
+            );
+          }
+          if (merged.changed) {
+            nextEducation = merged.merged;
+            changedFields.push('education');
+          }
+        }
+
+        // If no actual changes occurred (e.g. every proposed item was an exact duplicate),
+        // preserve existing row and M10 embedding completely untouched.
+        if (changedFields.length === 0) {
+          return {
+            user,
+            profile: existing,
+            changedFields,
+            shouldSyncEmbedding: false,
+            embeddingInvalidated: false,
+          };
+        }
+
+        const nextSemanticHash = computeCandidateCanonicalHash({
+          location: existing.location,
+          summary: nextSummary,
+          skills: nextSkills,
+          experience: nextExperience,
+          education: nextEducation,
+        });
+        const semanticContentChanged = existing.embeddingHash !== nextSemanticHash;
+        const now = new Date();
+
+        const [updated] = await tx
+          .update(candidateProfiles)
+          .set({
+            summary: nextSummary,
+            skills: nextSkills,
+            experience: nextExperience,
+            education: nextEducation,
+            ...(semanticContentChanged
+              ? {
+                  embedding: null,
+                  embeddingHash: null,
+                  embeddingModel: null,
+                  embeddingStatus: 'pending' as const,
+                }
+              : {}),
+            updatedAt: now,
+          })
+          .where(eq(candidateProfiles.id, existing.id))
+          .returning();
+
+        return {
+          user,
+          profile: updated,
+          changedFields,
+          shouldSyncEmbedding: semanticContentChanged,
+          embeddingInvalidated: semanticContentChanged,
+        };
+      });
+
+      if (result.shouldSyncEmbedding) {
+        triggerCandidateEmbeddingSync(userId, { resyncIfContentChanged: true });
+      }
+
+      res.status(200).json({
+        success: true,
+        data: {
+          user: serializeUserSummary(result.user),
+          profile: serializeCandidateProfile(result.profile, result.user),
+          changedFields: result.changedFields,
+          embeddingInvalidated: result.embeddingInvalidated,
+        },
+      });
+      return;
+    }
+
     const parsed = candidateProfileSchema.safeParse(req.body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0]?.message ?? 'Invalid candidate profile input.';

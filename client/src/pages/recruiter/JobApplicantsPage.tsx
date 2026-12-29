@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Download,
   ExternalLink,
+  Eye,
   FileText,
   Github,
   Globe,
@@ -24,10 +26,13 @@ import {
   MatchEvidencePanel,
   MatchScoreBadge,
 } from '../../components/matching/MatchInsightsUI';
+import { ResumeViewerModal } from '../../components/resume/ResumeViewerModal';
 import {
   ApiClientError,
   createOrGetConversation,
   fetchJobApplications,
+  getApplicationResumeDownloadUrl,
+  getApplicationResumeViewUrl,
   updateApplicationStatus,
   type ApplicationStatus,
   type JobApplicantItem,
@@ -63,6 +68,10 @@ export function JobApplicantsPage() {
   const [jobInfo, setJobInfo] = useState<{ id: string; title: string; status: JobStatus } | null>(
     null,
   );
+  const [viewingResumeApp, setViewingResumeApp] = useState<{
+    applicationId: string;
+    filename: string;
+  } | null>(null);
   const [applicants, setApplicants] = useState<JobApplicantItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -325,6 +334,30 @@ export function JobApplicantsPage() {
                       )}
 
                       <div className="mt-4 flex flex-wrap gap-3">
+                        {app.uploadedResume && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewingResumeApp({
+                                  applicationId: app.applicationId,
+                                  filename: app.uploadedResume!.originalFilename,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              View resume
+                            </button>
+                            <a
+                              href={getApplicationResumeDownloadUrl(app.applicationId)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                            >
+                              <Download className="h-3.5 w-3.5 text-indigo-600" />
+                              Download resume
+                            </a>
+                          </>
+                        )}
                         {app.resumeUrlSnapshot && (
                           <a
                             href={app.resumeUrlSnapshot}
@@ -423,6 +456,15 @@ export function JobApplicantsPage() {
           </div>
         )}
       </main>
+      {viewingResumeApp && (
+        <ResumeViewerModal
+          open={true}
+          filename={viewingResumeApp.filename}
+          viewUrl={getApplicationResumeViewUrl(viewingResumeApp.applicationId)}
+          downloadUrl={getApplicationResumeDownloadUrl(viewingResumeApp.applicationId)}
+          onClose={() => setViewingResumeApp(null)}
+        />
+      )}
       <Footer />
     </div>
   );

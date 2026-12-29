@@ -76,7 +76,9 @@ export function CandidateInvitationsPage() {
     } catch (err) {
       if (
         err instanceof ApiClientError &&
-        (err.code === 'INVITATION_EXPIRED' || err.code === 'INVALID_INVITATION_TRANSITION')
+        (err.code === 'INVITATION_EXPIRED' ||
+          err.code === 'INVALID_INVITATION_TRANSITION' ||
+          err.code === 'JOB_NOT_OPEN')
       ) {
         await loadInvitations();
       }
@@ -147,6 +149,7 @@ export function CandidateInvitationsPage() {
             {invitations.map((inv) => {
               const meta = INVITATION_STATUS_META[inv.status];
               const isResponding = respondingId === inv.id;
+              const isJobClosed = inv.job.status === 'closed';
 
               return (
                 <li
@@ -160,12 +163,16 @@ export function CandidateInvitationsPage() {
                         {inv.company.name}
                         {inv.invitedBy ? ` · Invited by ${inv.invitedBy.fullName}` : ''}
                       </span>
-                      <Link
-                        to={`/jobs/${inv.job.id}`}
-                        className="mt-1 block text-lg font-bold text-slate-900 hover:text-indigo-600"
-                      >
-                        {inv.job.title}
-                      </Link>
+                      {isJobClosed ? (
+                        <p className="mt-1 text-lg font-bold text-slate-900">{inv.job.title}</p>
+                      ) : (
+                        <Link
+                          to={`/jobs/${inv.job.id}`}
+                          className="mt-1 block text-lg font-bold text-slate-900 hover:text-indigo-600"
+                        >
+                          {inv.job.title}
+                        </Link>
+                      )}
                       <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
                         <span className="inline-flex items-center gap-1">
                           <MapPin className="h-3.5 w-3.5" />
@@ -179,11 +186,18 @@ export function CandidateInvitationsPage() {
                       </div>
                     </div>
 
-                    <span
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isJobClosed && (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+                          Job currently closed
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
                   </div>
 
                   {inv.message && (
@@ -192,14 +206,26 @@ export function CandidateInvitationsPage() {
                     </div>
                   )}
 
+                  {inv.status === 'pending' && isJobClosed && (
+                    <p className="mt-3 text-xs text-amber-800">
+                      This job is currently closed. Your invitation remains pending and can be
+                      accepted if the recruiter reopens the role before it expires.
+                    </p>
+                  )}
+
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     {inv.status === 'pending' && (
                       <>
                         <button
                           type="button"
-                          disabled={isResponding}
+                          disabled={isResponding || isJobClosed}
+                          title={
+                            isJobClosed
+                              ? 'Cannot accept while the job is currently closed'
+                              : undefined
+                          }
                           onClick={() => void handleRespond(inv, 'accept')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {isResponding ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -219,13 +245,15 @@ export function CandidateInvitationsPage() {
                         </button>
                       </>
                     )}
-                    <Link
-                      to={`/jobs/${inv.job.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                    >
-                      <Briefcase className="h-3.5 w-3.5" />
-                      {inv.status === 'accepted' ? 'View Job & Apply' : 'View Job'}
-                    </Link>
+                    {!isJobClosed && (
+                      <Link
+                        to={`/jobs/${inv.job.id}`}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Briefcase className="h-3.5 w-3.5" />
+                        {inv.status === 'accepted' ? 'View Job & Apply' : 'View Job'}
+                      </Link>
+                    )}
                   </div>
                 </li>
               );

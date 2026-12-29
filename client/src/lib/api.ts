@@ -492,6 +492,22 @@ export type ApplicationStatus =
   | 'rejected'
   | 'withdrawn';
 
+export interface UploadedResumeSummary {
+  id: string;
+  originalFilename: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface ResumeMetadata {
+  id: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentHash: string;
+  createdAt: string;
+}
+
 export interface CandidateApplicationItem {
   id: string;
   jobId: string;
@@ -499,6 +515,7 @@ export interface CandidateApplicationItem {
   version: number;
   coverNote: string | null;
   resumeUrlSnapshot: string | null;
+  uploadedResume?: UploadedResumeSummary | null;
   appliedAt: string;
   updatedAt: string;
   job: {
@@ -523,6 +540,7 @@ export interface JobApplicantItem {
   version: number;
   coverNote: string | null;
   resumeUrlSnapshot: string | null;
+  uploadedResume?: UploadedResumeSummary | null;
   appliedAt: string;
   candidateUserId: string;
   fullName: string;
@@ -839,6 +857,7 @@ export interface AppNotification {
   body: string;
   linkPath: string | null;
   referenceId: string | null;
+  jobStatus?: JobStatus;
   isRead: boolean;
   readAt: string | null;
   createdAt: string;
@@ -1127,5 +1146,149 @@ export function respondToInvitation(
   return apiRequest(`/invitations/${invitationId}/respond`, {
     method: 'PATCH',
     body: JSON.stringify({ action }),
+  });
+}
+
+// --- M11 Phase 2: Candidate Resume Upload, Replacement, Removal, View & Download ---
+
+export function fetchMyResume(): Promise<{ resume: ResumeMetadata | null }> {
+  return apiRequest('/resumes/me');
+}
+
+export async function uploadMyResume(file: File): Promise<{
+  resume: ResumeMetadata;
+  previousDeleted: boolean;
+  previousPreserved: boolean;
+}> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const url = `${API_BASE_URL.replace(/\/$/, '')}/resumes/me`;
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+
+  const payload = (await response.json().catch(() => null)) as
+    | ApiSuccessResponse<{
+        resume: ResumeMetadata;
+        previousDeleted: boolean;
+        previousPreserved: boolean;
+      }>
+    | ApiErrorResponse
+    | null;
+
+  if (!response.ok || !payload || !payload.success) {
+    const message =
+      payload && !payload.success ? payload.error.message : `Upload failed (${response.status})`;
+    const code = payload && !payload.success ? payload.error.code : 'HTTP_ERROR';
+    throw new ApiClientError(message, response.status, code);
+  }
+
+  return payload.data;
+}
+
+export function removeMyResume(): Promise<{
+  removedVersionId: string;
+  deleted: boolean;
+  preservedForApplications: boolean;
+}> {
+  return apiRequest('/resumes/me', {
+    method: 'DELETE',
+  });
+}
+
+export function getMyResumeViewUrl(): string {
+  return `${API_BASE_URL.replace(/\/$/, '')}/resumes/me/view`;
+}
+
+export function getMyResumeDownloadUrl(): string {
+  return `${API_BASE_URL.replace(/\/$/, '')}/resumes/me/download`;
+}
+
+export function getApplicationResumeViewUrl(applicationId: string): string {
+  return `${API_BASE_URL.replace(/\/$/, '')}/resumes/applications/${applicationId}/view`;
+}
+
+export function getApplicationResumeDownloadUrl(applicationId: string): string {
+  return `${API_BASE_URL.replace(/\/$/, '')}/resumes/applications/${applicationId}/download`;
+}
+
+// --- M11 Phase 3B: Resume Extraction & Candidate-Controlled Profile Saving ---
+
+export type ExtractionProcessingMode = 'gemini' | 'deterministic';
+export type ExtractionFallbackReason =
+  | 'missing_api_key'
+  | 'quota_exceeded'
+  | 'model_unavailable'
+  | 'timeout'
+  | 'provider_error'
+  | 'invalid_response';
+
+export interface ExtractionWarnings {
+  trimmedFields: boolean;
+  clearedDatesOrYears: boolean;
+  skippedEntries: boolean;
+  unknownFieldsRemoved: boolean;
+  messages: string[];
+}
+
+export interface ResumePrivacyNotice {
+  externalProcessing: boolean;
+  geminiRequestSent: boolean;
+  provider: ExtractionProcessingMode;
+  freeTierMayUseForImprovement: boolean;
+  piiRedactedBeforeTransmission: boolean;
+  disclosure: string;
+}
+
+export interface ResumeExtractionSuggestions {
+  summary: string;
+  skills: string[];
+  experience: ExperienceEntry[];
+  education: EducationEntry[];
+}
+
+export interface ResumeExtractionResult {
+  resumeVersionId: string;
+  source: ExtractionProcessingMode;
+  fallbackReason: ExtractionFallbackReason | null;
+  modelUsed: string | null;
+  geminiRequestSent: boolean;
+  warnings: ExtractionWarnings;
+  privacyNotice: ResumePrivacyNotice;
+  suggestions: ResumeExtractionSuggestions;
+}
+
+export function extractMyResume(payload: {
+  processingMode: ExtractionProcessingMode;
+  geminiConsentAccepted?: boolean;
+}): Promise<ResumeExtractionResult> {
+  return apiRequest('/resumes/me/extract', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface ResumeSuggestionsSavePayload {
+  expectedResumeVersionId: string;
+  resumeSuggestions: {
+    summary?: { operation: 'replace'; value: string };
+    skills?: { operation: 'replace' | 'append'; value: string[] };
+    experience?: { operation: 'replace' | 'append'; value: ExperienceEntry[] };
+    education?: { operation: 'replace' | 'append'; value: EducationEntry[] };
+  };
+}
+
+export function saveProfileResumeSuggestions(payload: ResumeSuggestionsSavePayload): Promise<{
+  user: { id: string; email: string; fullName: string; role: AuthRole };
+  profile: CandidateProfile;
+  changedFields: string[];
+  embeddingInvalidated: boolean;
+}> {
+  return apiRequest('/profiles/candidate/me', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
   });
 }

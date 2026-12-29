@@ -92,18 +92,17 @@ invitationsRouter.post(
       const db = getDb();
 
       const txResult = await db.transaction(async (tx) => {
+        // Lock only the jobs row first to serialize cleanly against job closure and deletion
         const [jobRow] = await tx
           .select({
             id: jobs.id,
             title: jobs.title,
             companyId: jobs.companyId,
             status: jobs.status,
-            companyName: companies.name,
           })
           .from(jobs)
-          .innerJoin(companies, eq(jobs.companyId, companies.id))
           .where(eq(jobs.id, jobId))
-          .limit(1);
+          .for('update');
 
         if (!jobRow) {
           throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
@@ -122,6 +121,13 @@ invitationsRouter.post(
             'JOB_NOT_OPEN',
           );
         }
+
+        const [companyRow] = await tx
+          .select({ name: companies.name })
+          .from(companies)
+          .where(eq(companies.id, jobRow.companyId))
+          .limit(1);
+        const companyName = companyRow?.name ?? 'A company';
 
         const [candRow] = await tx
           .select({
@@ -235,7 +241,7 @@ invitationsRouter.post(
             userId: candidateUserId,
             type: 'job_invitation',
             title: `Job Invitation: ${jobRow.title}`,
-            body: `${jobRow.companyName} invited you to apply for ${jobRow.title}.`,
+            body: `${companyName} invited you to apply for ${jobRow.title}.`,
             linkPath: '/candidate/invitations',
             referenceId: inserted.id,
           })
@@ -435,6 +441,23 @@ invitationsRouter.patch(
       const db = getDb();
 
       const outcome = await db.transaction(async (tx) => {
+        // Resolve jobId before locking so lock order stays strictly jobs -> job_invitations (deadlock-free)
+        const [invRef] = await tx
+          .select({ jobId: jobInvitations.jobId })
+          .from(jobInvitations)
+          .where(eq(jobInvitations.id, invitationId))
+          .limit(1);
+
+        if (!invRef) {
+          throw new AppError('Invitation not found.', 404, 'INVITATION_NOT_FOUND');
+        }
+
+        const [lockedJob] = await tx
+          .select({ id: jobs.id, status: jobs.status })
+          .from(jobs)
+          .where(eq(jobs.id, invRef.jobId))
+          .for('share');
+
         const [locked] = await tx
           .select()
           .from(jobInvitations)
@@ -466,6 +489,14 @@ invitationsRouter.patch(
             `Cannot respond to an invitation with status ${locked.status}.`,
             409,
             'INVALID_INVITATION_TRANSITION',
+          );
+        }
+
+        if (action === 'accept' && (!lockedJob || lockedJob.status !== 'open')) {
+          throw new AppError(
+            'Cannot accept an invitation while the job is closed.',
+            409,
+            'JOB_NOT_OPEN',
           );
         }
 

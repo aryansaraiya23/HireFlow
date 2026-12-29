@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
   foreignKey,
   index,
   integer,
@@ -11,10 +12,17 @@ import {
   serial,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
   vector,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 export interface EducationEntry {
   institution: string;
@@ -70,6 +78,33 @@ export const invitationStatusEnum = pgEnum('invitation_status', [
   'expired',
 ]);
 
+export const candidateResumes = pgTable(
+  'candidate_resumes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    candidateUserId: uuid('candidate_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    contentHash: text('content_hash').notNull(),
+    fileData: bytea('file_data').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'candidate_resumes_filename_len_chk',
+      sql`char_length(${table.originalFilename}) BETWEEN 1 AND 255`,
+    ),
+    check('candidate_resumes_mime_type_chk', sql`${table.mimeType} = 'application/pdf'`),
+    check('candidate_resumes_size_chk', sql`${table.sizeBytes} > 0 AND ${table.sizeBytes} <= 2097152`),
+    check('candidate_resumes_content_hash_chk', sql`${table.contentHash} ~ '^[0-9a-f]{64}$'`),
+    unique('candidate_resumes_candidate_id_uidx').on(table.candidateUserId, table.id),
+    index('candidate_resumes_candidate_created_idx').on(table.candidateUserId, table.createdAt),
+  ],
+);
+
 export const candidateProfiles = pgTable(
   'candidate_profiles',
   {
@@ -94,6 +129,7 @@ export const candidateProfiles = pgTable(
       .notNull()
       .default(sql`'[]'::jsonb`),
     resumeUrl: text('resume_url'),
+    currentResumeVersionId: uuid('current_resume_version_id'),
     portfolioUrl: text('portfolio_url'),
     linkedinUrl: text('linkedin_url'),
     githubUrl: text('github_url'),
@@ -114,6 +150,11 @@ export const candidateProfiles = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    foreignKey({
+      columns: [table.userId, table.currentResumeVersionId],
+      foreignColumns: [candidateResumes.candidateUserId, candidateResumes.id],
+      name: 'candidate_profiles_current_resume_fk',
+    }).onDelete('no action'),
     index('candidate_profiles_availability_discoverable_idx').on(
       table.availability,
       table.isDiscoverable,
@@ -283,15 +324,22 @@ export const applications = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     coverNote: text('cover_note'),
     resumeUrlSnapshot: text('resume_url_snapshot'),
+    resumeVersionId: uuid('resume_version_id'),
     status: applicationStatusEnum('status').notNull().default('applied'),
     version: integer('version').notNull().default(1),
     appliedAt: timestamp('applied_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    foreignKey({
+      columns: [table.candidateUserId, table.resumeVersionId],
+      foreignColumns: [candidateResumes.candidateUserId, candidateResumes.id],
+      name: 'applications_candidate_resume_fk',
+    }).onDelete('no action'),
     uniqueIndex('applications_job_candidate_uidx').on(table.jobId, table.candidateUserId),
     index('applications_job_status_idx').on(table.jobId, table.status),
     index('applications_candidate_applied_idx').on(table.candidateUserId, table.appliedAt),
+    index('applications_resume_version_idx').on(table.resumeVersionId),
   ],
 );
 
@@ -474,6 +522,8 @@ export type ConversationType = (typeof conversationTypeEnum.enumValues)[number];
 export type NotificationType = (typeof notificationTypeEnum.enumValues)[number];
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
+export type CandidateResumeRow = typeof candidateResumes.$inferSelect;
+export type NewCandidateResumeRow = typeof candidateResumes.$inferInsert;
 export type CandidateProfileRow = typeof candidateProfiles.$inferSelect;
 export type NewCandidateProfileRow = typeof candidateProfiles.$inferInsert;
 export type RecruiterProfileRow = typeof recruiterProfiles.$inferSelect;

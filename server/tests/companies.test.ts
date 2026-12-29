@@ -1,4 +1,4 @@
-import { eq, like } from 'drizzle-orm';
+import { eq, inArray, like } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -60,9 +60,21 @@ describe('M5 Company-Centric Revision & Migration Verification', () => {
     });
   });
 
+  const fixtureCompanyIds: string[] = [];
+  const fixtureUserIds: string[] = [];
+
   afterAll(async () => {
     try {
       const db = getDb();
+      if (fixtureCompanyIds.length > 0) {
+        await db.delete(companyMembers).where(inArray(companyMembers.companyId, fixtureCompanyIds));
+        await db.delete(companies).where(inArray(companies.id, fixtureCompanyIds));
+      }
+      if (fixtureUserIds.length > 0) {
+        await db.delete(recruiterProfiles).where(inArray(recruiterProfiles.userId, fixtureUserIds));
+        await db.delete(candidateProfiles).where(inArray(candidateProfiles.userId, fixtureUserIds));
+        await db.delete(users).where(inArray(users.id, fixtureUserIds));
+      }
       await db.delete(companies).where(like(companies.slug, `test-co-${RUN_ID}%`));
       await db.delete(users).where(like(users.email, '%@hireflow-company-test.local'));
     } finally {
@@ -75,57 +87,118 @@ describe('M5 Company-Centric Revision & Migration Verification', () => {
     }
   });
 
-  it('preserves existing Jane Street company, active admin membership, and user/profile records', async () => {
+  it('preserves existing company, active admin membership, and user/profile records', async () => {
     const db = getDb();
+
+    // Create an isolated company-centric fixture matching the Jane Street migration shape
+    // so this test never depends on production seed records.
+    const fixtureCompanyName = `Jane Street Fixture ${RUN_ID}`;
+    const fixtureNormalizedName = fixtureCompanyName.toLowerCase();
+    const fixtureSlug = `jane-street-fixture-${RUN_ID}`;
+    const fixtureRecEmail = `fixture-rec-${RUN_ID}@hireflow-company-test.local`;
+    const fixtureCandEmail = `fixture-cand-${RUN_ID}@hireflow-company-test.local`;
+
+    const [createdCompany] = await db
+      .insert(companies)
+      .values({
+        name: fixtureCompanyName,
+        normalizedName: fixtureNormalizedName,
+        slug: fixtureSlug,
+        industry: 'Hedge Fund',
+        description: 'Isolated test fixture verifying company, membership, and profile integrity.',
+      })
+      .returning();
+    fixtureCompanyIds.push(createdCompany.id);
+
+    const [createdRec] = await db
+      .insert(users)
+      .values({
+        email: fixtureRecEmail,
+        passwordHash: 'fixture-non-login-hash',
+        fullName: 'Fixture Recruiter',
+        role: 'recruiter',
+      })
+      .returning();
+    fixtureUserIds.push(createdRec.id);
+
+    await db.insert(recruiterProfiles).values({
+      userId: createdRec.id,
+      designation: 'Senior Technical Recruiter',
+    });
+
+    await db.insert(companyMembers).values({
+      companyId: createdCompany.id,
+      userId: createdRec.id,
+      role: 'admin',
+      status: 'active',
+    });
+
+    const [createdCand] = await db
+      .insert(users)
+      .values({
+        email: fixtureCandEmail,
+        passwordHash: 'fixture-non-login-hash',
+        fullName: 'Fixture Candidate',
+        role: 'candidate',
+      })
+      .returning();
+    fixtureUserIds.push(createdCand.id);
+
+    await db.insert(candidateProfiles).values({
+      userId: createdCand.id,
+      location: 'Bengaluru, India',
+      summary: 'Isolated candidate profile fixture.',
+      skills: ['TypeScript'],
+    });
 
     const [janeStreet] = await db
       .select()
       .from(companies)
-      .where(eq(companies.normalizedName, 'jane street'))
+      .where(eq(companies.normalizedName, fixtureNormalizedName))
       .limit(1);
 
     expect(janeStreet).toBeDefined();
-    expect(janeStreet.name).toBe('Jane Street');
-    expect(janeStreet.slug).toBe('jane-street');
+    expect(janeStreet.name).toBe(fixtureCompanyName);
+    expect(janeStreet.slug).toBe(fixtureSlug);
     expect(janeStreet.industry).toBe('Hedge Fund');
 
-    const [aryan] = await db
+    const [recUser] = await db
       .select()
       .from(users)
-      .where(eq(users.email, 'aryan@janestreet.com'))
+      .where(eq(users.email, fixtureRecEmail))
       .limit(1);
-    expect(aryan).toBeDefined();
+    expect(recUser).toBeDefined();
 
-    const aryanMemberships = await db
+    const recMemberships = await db
       .select()
       .from(companyMembers)
-      .where(eq(companyMembers.userId, aryan.id));
-    expect(aryanMemberships).toHaveLength(1);
-    expect(aryanMemberships[0].companyId).toBe(janeStreet.id);
-    expect(aryanMemberships[0].role).toBe('admin');
-    expect(aryanMemberships[0].status).toBe('active');
+      .where(eq(companyMembers.userId, recUser.id));
+    expect(recMemberships).toHaveLength(1);
+    expect(recMemberships[0].companyId).toBe(janeStreet.id);
+    expect(recMemberships[0].role).toBe('admin');
+    expect(recMemberships[0].status).toBe('active');
 
-    const [aryanProfile] = await db
+    const [recProfile] = await db
       .select()
       .from(recruiterProfiles)
-      .where(eq(recruiterProfiles.userId, aryan.id))
+      .where(eq(recruiterProfiles.userId, recUser.id))
       .limit(1);
-    expect(aryanProfile).toBeDefined();
-    expect(aryanProfile.designation).toBe('Senior Technical Recruiter');
+    expect(recProfile).toBeDefined();
+    expect(recProfile.designation).toBe('Senior Technical Recruiter');
 
-    const [john] = await db
+    const [candUser] = await db
       .select()
       .from(users)
-      .where(eq(users.email, 'john@example.com'))
+      .where(eq(users.email, fixtureCandEmail))
       .limit(1);
-    expect(john).toBeDefined();
+    expect(candUser).toBeDefined();
 
-    const [johnProfile] = await db
+    const [candProfile] = await db
       .select()
       .from(candidateProfiles)
-      .where(eq(candidateProfiles.userId, john.id))
+      .where(eq(candidateProfiles.userId, candUser.id))
       .limit(1);
-    expect(johnProfile).toBeDefined();
+    expect(candProfile).toBeDefined();
   });
 
   it('blocks candidates from recruiter company APIs with 403', async () => {

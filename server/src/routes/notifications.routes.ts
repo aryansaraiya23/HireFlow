@@ -1,8 +1,8 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { notifications } from '../db/schema.js';
+import { jobInvitations, jobs, notifications, type JobStatus } from '../db/schema.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -60,10 +60,48 @@ notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
       .limit(limit)
       .offset(offset);
 
+    const invitationIds = rows
+      .filter((r) => r.type === 'job_invitation' && r.referenceId !== null)
+      .map((r) => r.referenceId as string);
+
+    const jobStatusByInvitationId = new Map<string, JobStatus>();
+    if (invitationIds.length > 0) {
+      const invRows = await db
+        .select({
+          invitationId: jobInvitations.id,
+          jobStatus: jobs.status,
+        })
+        .from(jobInvitations)
+        .innerJoin(jobs, eq(jobInvitations.jobId, jobs.id))
+        .where(
+          and(
+            inArray(jobInvitations.id, invitationIds),
+            or(
+              eq(jobInvitations.candidateUserId, userId),
+              eq(jobInvitations.invitedByUserId, userId),
+            ),
+          ),
+        );
+
+      for (const inv of invRows) {
+        jobStatusByInvitationId.set(inv.invitationId, inv.jobStatus);
+      }
+    }
+
+    const enrichedRows = rows.map((row) => {
+      if (row.type === 'job_invitation' && row.referenceId) {
+        const jobStatus = jobStatusByInvitationId.get(row.referenceId);
+        if (jobStatus) {
+          return { ...row, jobStatus };
+        }
+      }
+      return row;
+    });
+
     res.status(200).json({
       success: true,
       data: {
-        notifications: rows,
+        notifications: enrichedRows,
         unreadCount,
         pagination: {
           page,

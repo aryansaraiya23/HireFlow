@@ -23,6 +23,7 @@ import { useSearchParams } from 'react-router-dom';
 import { DeleteAccountModal } from '../../components/auth/DeleteAccountModal';
 import { FormField } from '../../components/auth/FormField';
 import { AvailabilityBadge } from '../../components/matching/MatchInsightsUI';
+import { CandidateResumeSection } from '../../components/resume/CandidateResumeSection';
 import { Footer } from '../../components/Footer';
 import { Navbar } from '../../components/Navbar';
 import { useAuth } from '../../context/AuthContext';
@@ -552,6 +553,14 @@ export function CandidateProfilePage() {
                   {new Date(profile.availabilityUpdatedAt).toLocaleString()}
                 </p>
               </section>
+
+              <CandidateResumeSection
+                currentProfile={profile}
+                onProfileUpdated={(updated) => {
+                  setProfile(updated);
+                  populateForm(updated, updated.fullName);
+                }}
+              />
             </div>
           </div>
         ) : (

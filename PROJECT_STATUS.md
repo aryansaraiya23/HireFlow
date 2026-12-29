@@ -1,10 +1,52 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M10 — Semantic Search & Intelligent Matching  
-**Status:** M10 Complete & Verified (Phases A–C; M11 pending)  
-**Last Updated:** 2026-12-23
+**Current Milestone:** M11 — Resume Storage, Viewing & Profile Extraction  
+**Status:** M11 Complete & Accepted (Phases 1, 2, 3A, 3B & Hardening; Migrations `0012`–`0013` applied to production)  
+**Last Updated:** 2026-12-29
 
 ---
+
+## Completed Work (M11 — Resume Storage, Viewing & Profile Extraction)
+- **Phase 1 — Storage, Immutable Versioning & Migrations (`0012`, `0013`):**
+  - Added `candidate_resumes` storing PDF binary bytes as PostgreSQL `bytea` (no filesystem, public URLs, or external object storage), with `candidate_user_id` (`ON DELETE CASCADE`), `UNIQUE(candidate_user_id, id)`, and four `CHECK` constraints (`filename_len_chk`, `mime_type_chk = 'application/pdf'`, `size_chk` `1..2097152` / 2 MB, `content_hash_chk` SHA-256 hex).
+  - Added nullable `candidate_profiles.current_resume_version_id` and nullable `applications.resume_version_id` backed by composite foreign keys (`ON DELETE NO ACTION`) enforcing same-candidate ownership at the database level while allowing multiple applications to share one version without duplicating bytes.
+  - Applied `server/drizzle/0012_plain_the_initiative.sql` (schema) and `server/drizzle/0013_candidate_resumes_immutable.sql` (`prevent_candidate_resume_update()` trigger function + `candidate_resumes_immutable_trg` `BEFORE UPDATE` trigger raising `P0001` so existing versions and metadata are immutable at the DB level).
+  - Existing account-deletion flows required zero changes: candidate deletion removes applications → profile → user, cascading `candidate_resumes` cleanly. Legacy `resumeUrl` / `resumeUrlSnapshot` fields remain untouched and are never treated as uploaded PDFs.
+- **Phase 2 — Upload, Validation, Replacement, Removal & Private Viewing:**
+  - Implemented `server/src/services/resume.service.ts` and `server/src/routes/resumes.routes.ts` mounted at `/api/resumes`: `GET /api/resumes/me` (metadata only), `POST /api/resumes/me` (`multipart/form-data` field `file`, `multer` memory limit `2 MB`, user-keyed rate limit `20 / 15 min`, server-side PDF magic-byte `%PDF-[12].\d` + `%%EOF` + filename validation, SHA-256 content hash), `DELETE /api/resumes/me` (sets pointer `NULL`, hard-deletes unreferenced version, preserves application-referenced version), `GET /api/resumes/me/view` & `/download`, and `GET /api/resumes/applications/:applicationId/view` & `/download`.
+  - Every upload inserts a new immutable version and hard-deletes the previous version only when unreferenced by applications; versions referenced by applications are always preserved. No raw `/:versionId` endpoint exists.
+  - Private PDF responses return `Content-Type: application/pdf`, `inline` / `attachment` with RFC 5987 filename encoding, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, and `Cross-Origin-Resource-Policy: same-site`. PDF bytes are never returned in JSON APIs.
+  - `POST /api/applications` snapshots `current_resume_version_id` atomically under consistent lock ordering (`jobs` → `resume:<userId>`); `GET /api/applications/me` and `GET /api/jobs/:jobId/applications` expose metadata-only `uploadedResume`. Application resume access is restricted to the owning candidate or an active recruiter of the owning company and always serves `applications.resume_version_id` (never the candidate's newer current resume).
+  - Built frontend `ResumeViewerModal.tsx` and `CandidateResumeSection.tsx` (embedded in `CandidateProfilePage.tsx`), plus recruiter `View resume` / `Download resume` actions in `JobApplicantsPage.tsx`.
+  - Deferred Vercel-to-Render `/api/*` rewrite documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (no `vercel.json` created yet because no Render backend origin exists; user-keyed upload rate limiter is proxy-safe and `trust proxy` remains `false`).
+- **Phase 3A — Isolated PDF Extraction, PII Redaction & Gemini Integration:**
+  - Added `unpdf@3.1.0` running inside an isolated Node.js Worker Thread (`server/src/services/pdf-worker.ts`, `server/src/services/pdf-extract.service.ts`) with V8 `resourceLimits` (`128 MB` old-gen, `16 MB` young-gen, `4 MB` stack — heap/stack only, not an OS RSS cap), `10s` hard wall-clock termination (`worker.terminate()`), max `2` concurrent workers, max `15` pages, max `50,000` extracted chars, and min `30` alphanumeric chars (otherwise `422 SCANNED_OR_UNREADABLE_PDF`; scanned/image-only PDFs remain valid uploads, only auto-fill rejects them — no OCR).
+  - Added `server/src/services/pii-sanitizer.service.ts` to redact emails, URLs/social links, phone numbers (preserving year ranges), labeled/street/postal addresses, known `users.fullName` (plus non-role header tokens), and standalone capitalized header name lines before LLM calls (capped at `20,000` chars).
+  - Added `server/src/services/resume-extraction.service.ts` supporting `GeminiResumeExtractionProvider` (`gemini-3.5-flash-lite` via `GEMINI_RESUME_MODEL`, `x-goog-api-key` header, `thinkingConfig: { thinkingLevel: 'MINIMAL' }` for `gemini-3*`, `15s` timeout, prompt-injection delimiters, strict JSON schema) and local deterministic fallback (`extractResumeDeterministic`, including pipe-delimited experience header parsing such as `Software Engineer | Example Technologies | 2022 - 2025`).
+- **Phase 3B — Explicit Consent UI, Extraction Hardening & Candidate-Controlled Profile Saving:**
+  - `POST /api/resumes/me/extract` requires `processingMode: 'gemini' | 'deterministic'` (`gemini` requires `geminiConsentAccepted: true`, else `400 GEMINI_CONSENT_REQUIRED`; `deterministic` never calls Gemini even when `GEMINI_API_KEY` is configured), rate-limited `10 / 15 min` per user, guarded by an in-flight duplicate lock (`409 EXTRACTION_IN_PROGRESS`), and re-verifies `current_resume_version_id` post-extraction (`409 STALE_RESUME_VERSION`).
+  - Added **sanitized diagnostics** (`logSanitizedDiagnostic`: logs only `reason`, optional `httpStatus`, and up to 10 Zod `{ path, code }` items — never resume text, PII, prompts, response bodies, or API keys; wrapped in `try/catch`).
+  - Added **tolerant pre-Zod normalization** (`normalizeGeminiSuggestions`) and structured `warnings` (`trimmedFields`, `clearedDatesOrYears`, `skippedEntries`, `unknownFieldsRemoved`, `messages`): converts `null`/undefined optional strings to `""`; safely trims oversized text/lists to schema limits (`summary`: `2,000`, `description`: `1,000`, `skills`: `50 × 60` chars, `company`/`institution`: `150`, `title`/`degree`/`fieldOfStudy`: `120`, arrays: `20`); **never truncates** dates/years (`startDate`/`endDate` max `20`, `startYear`/`endYear` max `10` extracting a single distinct 4-digit year or clearing); clears invalid optional dates/years; skips entries missing required fields while retaining valid ones; and strips unknown keys.
+  - Tracked `geminiRequestSent` directly from the `fetch()` lifecycle so `privacyNotice` accurately states whether redacted text was sent to Google Gemini Free Tier even on HTTP errors (`429`/`404`/`500`), timeouts, invalid JSON, or Zod failures.
+  - Added pure merge & exact deduplication helpers (`server/src/utils/resumeMerge.ts`, `client/src/lib/resumeMerge.ts`; skills trimmed case-insensitive; experience/education trimmed full 5-field tuple) and extended `PUT /api/profiles/candidate/me` (`expectedResumeVersionId` required when `resumeSuggestions` is present, atomic resume lock + `FOR UPDATE` check returning `409 STALE_RESUME_VERSION` with zero writes on stale; Summary `replace`-only; Skills/Experience/Education `append` default or `replace`; unselected fields preserved verbatim; no-op merges skip clearing embeddings and skip `triggerCandidateEmbeddingSync`, preserving M10 embeddings).
+  - Built `client/src/components/resume/ResumeExtractionModal.tsx` with explicit Gemini Free Tier data-usage disclosure & consent checkbox, local deterministic option, editable preview, per-field/per-entry selection and removal, warnings banner, and `"Redacted text was sent to Gemini"` indicator when applicable.
+- **Production Migration Verification:**
+  - Verified backup branch `prod-backup-pre-m11` before executing migrations.
+  - Ran `npm.cmd run db:migrate --workspace=server` against production Neon (`neondb`), exiting `0`.
+  - Post-migration read-only checks confirmed `drizzle.__drizzle_migrations` progressed `12 → 14` (`0012_plain_the_initiative.sql` & `0013_candidate_resumes_immutable.sql`), `candidate_resumes` + columns + FKs + constraints + enabled `candidate_resumes_immutable_trg` (`tgenabled: 'O'`) + `prevent_candidate_resume_update()` present, and all existing data intact (`users: 7`, `candidate_profiles: 3`, `applications: 4` [`applied: 1, offered: 2, withdrawn: 1`], `candidate_resumes: 0`, `candidate_ready_embeddings: 3`, `job_ready_embeddings: 4`).
+- **Verification & Caveats (Isolated `hireflow-test` DB — Never Production):**
+  - Full Phase 2 suite (including isolated `companies.test.ts` fixture): `16/16` files, `92/92` tests passed.
+  - Phase 3A runtime verification passed: one real Gemini Free Tier call (`source: "gemini"`, `modelUsed: "gemini-3.5-flash-lite"`, PII redacted, synthetic resume), `npm.cmd run dev` (`tsx watch`) worker execution, and real stuck-worker termination (`< 3s`).
+  - Latest M11 hardening run: `6/6` files, `29/29` tests passed (`db_isolation_guard` 5/5, `m11_phase1_resumes` 2/2, `m11_phase2_resumes` 3/3, `m11_phase3a_extraction` 9/9, `m11_phase3b_merge_save` 4/4, `profiles` 6/6); `npm.cmd run typecheck` and `npm.cmd run build` passed.
+  - *Caveats:* No frontend DOM test runner is configured (React components verified via strict TypeScript + Vite production build; manual browser walkthrough recommended). `hireflow-test` matches the migrated schema but retains a `0`-row migration journal from branch setup.
+
+## Completed Work (M10.5 — Job Lifecycle, Safe Deletion & Invitation Consistency)
+- **Safe Job Deletion & Error Messaging:** Preserved `DELETE /api/jobs/:jobId` transactional `SELECT ... FOR UPDATE` and database `ON DELETE RESTRICT` protections; updated `409 JOB_HAS_APPLICATIONS` message to remove the outdated `"archive"` reference and direct recruiters to close the job instead. Added atomic cleanup of only that job's stale `job_invitation` notifications (`type = 'job_invitation'`, `referenceId IN (job invitation IDs)`) on zero-application deletion while leaving unrelated notifications, conversations, and messages untouched.
+- **Invitation Concurrency & Closed-Job Handling:** Added `jobs` row locking (`FOR UPDATE` in `POST /api/invitations`, deadlock-free `jobs` `FOR SHARE` → `job_invitations` `FOR UPDATE` in `PATCH /api/invitations/:invitationId/respond`). Closing a job preserves pending invitations; accepting while closed returns `409 JOB_NOT_OPEN` without changing invitation state; declining remains allowed; reopening via `PATCH /api/jobs/:jobId/publish` preserves `publishedAt`, clears `closedAt`, and makes unexpired pending invitations actionable again while expired invitations stay expired.
+- **Closed Job Detail Access:** Updated `GET /api/jobs/:jobId` so candidates who already have an application for a closed job can view its read-only details (non-applicants and unauthorized users continue receiving `404 JOB_NOT_FOUND`).
+- **Read-Only Notification Context & UI Updates:** Added optional read-only `jobStatus` to `GET /api/notifications` (batched lookup scoped to `job_invitation` notifications referencing the user's own invitations; no schema migration required). Updated `RecruiterJobsPage.tsx` (hide Find Matching Candidates on closed jobs; show close-instead guidance when `applicantCount > 0`), `CandidateInvitationsPage.tsx` (`"Job currently closed"` badge, disabled Accept with active Decline, suppress 404 `/jobs/:id` link while closed), and `NotificationBell.tsx` (`"Job currently closed"` pill).
+- **No Schema Migration:** Zero database schema changes, migrations, M10 matching changes, or `auth.routes.ts` hard-delete changes were needed.
+- **Verification:** `npm.cmd run typecheck` and `npm.cmd run build` passed. Isolated `hireflow-test` backend tests passed: `tests/db_isolation_guard.test.ts` (5/5), `tests/m10_5_job_lifecycle.test.ts` (4/4), `tests/jobs_applications.test.ts` (6/6), `tests/m7_directory_deletion_vacancies.test.ts` (4/4), and `tests/m9_pipeline_audit.test.ts` (3/3).
 
 ## Completed Work (M0)
 - Evaluated functional, non-functional, and strict ₹0 budget constraints.
@@ -122,9 +164,8 @@
 - Verified `npm.cmd install`, `npm.cmd run typecheck`, `npm.cmd run build`, and live `/api/health` communication (both direct `localhost:5000/api/health` and Vite-proxied `localhost:5173/api/health` returned HTTP `200`).
 
 ## Pending Work
-- **M11 (Next Pending Milestone):** Resume Upload, Parsing & Structured Profile Extraction (plus unresolved file-storage provider selection below).
 - **Deferred M10 Scale Optimization:** HNSW top-K ANN retrieval (P3), candidate partial HNSW predicate updates (P4), and recall/latency benchmarking at scale.
-- **Remaining Milestones:** Calendar/interview reminders, secure PDF offer-letter generation + auto-closure on acceptance, and final deployment.
+- **Remaining Milestones:** Calendar/interview reminders, secure PDF offer-letter generation + auto-closure on acceptance, and final deployment (including Vercel `/api/*` rewrite once Render backend exists).
 
 ---
 
@@ -143,18 +184,17 @@
 | **Render Free Postgres 30-day expiry** | High | Use **Neon Free Tier** (persistent, `pgvector` supported) instead of Render's native free Postgres. |
 | **Render Free Web Service 15-min spin-down** | Medium | Display friendly "Waking up server..." state on cold-start requests; Socket.IO auto-reconnects. |
 | **Render 512 MB RAM OOM** | High | Avoid in-process ML models and headless browsers; use streaming file uploads and bounded DB pools. |
-| **Ephemeral Render Disk** | High | Do not store resumes or PDFs on local disk; use free external object storage. |
+| **Ephemeral Render Disk** | High | Resumes are stored in PostgreSQL `bytea` (`candidate_resumes`); future generated assets (e.g., offer PDFs) must not rely on local disk. |
 | **Free AI API Rate Limits & Data Privacy** | Medium | Rate-limit AI endpoints, strip PII (email/phone) before LLM calls, and maintain deterministic fallback. |
 
 ---
 
 ## Unresolved Decisions Requiring User Approval
 1. **Database Provider:** Approved **Neon Free Tier** (integrated via `pg` + Drizzle ORM in M3).
-2. **File Storage (Resumes & Offer PDFs):** Choose between:
-   - **Supabase Storage Free Tier** (1 GB free, no credit card required), OR
-   - **Cloudinary Free Tier** (raw/PDF storage, no credit card required), OR
-   - **PostgreSQL `bytea`** inside Neon (simplest setup, zero extra service, but shares Neon's 1 GB storage cap).
-3. **Primary AI Provider:** **Google AI Studio (Gemini API)** configured locally (`gemini-embedding-001`, 768 dims) for M10 semantic embeddings with deterministic fallback. Confirm provider reuse/limits for M11 resume extraction.
+2. **File Storage:**
+   - **Resumes (M11 — Approved & Implemented):** Stored directly in Neon PostgreSQL `bytea` (`candidate_resumes`, PDF only, max `2 MB`, immutable versions).
+   - **Future Offer PDFs:** Confirm whether to reuse PostgreSQL `bytea` or select external free object storage (Supabase Storage / Cloudinary).
+3. **Primary AI Provider:** **Google AI Studio (Gemini API)** active for M10 embeddings (`gemini-embedding-001`, 768 dims) and M11 opt-in resume extraction (`gemini-3.5-flash-lite`, explicit consent required, deterministic fallback available).
 4. **Email Notifications:** Confirm whether **in-app notifications + `.ics` / Google Calendar links** are sufficient for ₹0, or if you also want a free-tier email adapter (e.g., **Brevo** 300/day free or **Resend** sandbox) — noting that custom sender domains are paid.
 5. **Repository Layout & Package Manager:** Resolved for M1 as `client/` + `server/` using **npm workspaces** (`npm.cmd` in restricted Windows PowerShell environments).
   

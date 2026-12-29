@@ -88,9 +88,26 @@ HireFlow uses a **Modular Monolith** architecture on the backend, paired with a 
 Because the frontend is hosted on `*.vercel.app` and the backend on `*.onrender.com`, they are **cross-site** origins. Modern browsers (Safari ITP, Chrome third-party cookie restrictions) frequently block `SameSite=None` cookies.
 
 **Solution:**
-1. **Vercel `/api/*` Rewrite Proxy:** Configure `vercel.json` to rewrite `/api/:path*` to `https://<render-app>.onrender.com/api/:path*`.
-   - From the browser's perspective, all REST API calls are **same-origin** (`your-app.vercel.app/api/...`).
-   - Authentication uses **HTTP-only, Secure, `SameSite=Lax` cookies** containing a signed JWT/session ID—immune to XSS and third-party cookie blocking.
+1. **Vercel `/api/*` Rewrite Proxy:** During the final deployment milestone (once the actual Render backend service exists), create **`client/vercel.json`** (assuming the Vercel project Root Directory is set to `client`; if deploying from the monorepo root, place it at root `vercel.json` instead) with `/api/:path*` placed **before** the SPA fallback:
+   ```json
+   {
+     "rewrites": [
+       {
+         "source": "/api/:path*",
+         "destination": "<YOUR_RENDER_BACKEND_ORIGIN>/api/:path*"
+       },
+       {
+         "source": "/(.*)",
+         "destination": "/index.html"
+       }
+     ]
+   }
+   ```
+   - Replace `<YOUR_RENDER_BACKEND_ORIGIN>` with the actual Render origin (e.g., `https://your-service.onrender.com`, no trailing slash). Do **not** commit a placeholder `vercel.json` before the Render service exists.
+   - Keep `VITE_API_BASE_URL=/api` in Vercel environment variables, and set `CLIENT_ORIGIN` on Render to the exact Vercel production origin (no trailing slash) so CORS and `csrfOriginCheck` allow requests.
+   - From the browser's perspective, all REST API calls — including private resume PDF `<iframe>` viewing and downloads — are **same-origin** (`your-app.vercel.app/api/...`).
+   - Authentication uses **HTTP-only, Secure, `SameSite=Lax` cookies** containing a signed JWT — immune to XSS and third-party cookie blocking — and keeps Helmet `X-Frame-Options: SAMEORIGIN`, CSP `frame-ancestors 'self'`, and `Cross-Origin-Resource-Policy: same-site` strict.
+   - **Proxy / IP rate-limiting note:** HireFlow's existing resume upload rate limiter (`server/src/middleware/rateLimit.ts`) is keyed by authenticated `userId` (after `requireAuth`), so proxied users do **not** share an upload rate-limit bucket. Express `trust proxy` is intentionally left unset (`false`) until deployment; if IP-based rate limiting is introduced later, verify actual Vercel → Render `X-Forwarded-For` hop count before setting an explicit numeric `trust proxy` value (never blindly set `trust proxy = true`).
 2. **Socket.IO Authentication:** Vercel rewrites do not support persistent WebSocket upgrades.
    - The frontend calls `POST /api/auth/socket-token` (authenticated via the same-origin HTTP-only cookie) to obtain a **short-lived (e.g., 60s), single-purpose signed token**.
    - The Socket.IO client connects directly to `https://<render-app>.onrender.com` passing `{ auth: { token } }` in the handshake.

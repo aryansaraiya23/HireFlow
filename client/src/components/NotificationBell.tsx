@@ -204,9 +204,16 @@ export function NotificationBell() {
                         {notif.title}
                       </p>
                       <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{notif.body}</p>
-                      <p className="mt-1 text-[10px] text-slate-400">
-                        {formatRelativeTime(notif.createdAt)}
-                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <p className="text-[10px] text-slate-400">
+                          {formatRelativeTime(notif.createdAt)}
+                        </p>
+                        {notif.type === 'job_invitation' && notif.jobStatus === 'closed' && (
+                          <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Job currently closed
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                   <div className="flex shrink-0 items-center gap-1.5">

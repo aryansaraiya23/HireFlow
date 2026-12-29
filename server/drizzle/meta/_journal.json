@@ -85,6 +85,20 @@
       "when": 1797847119608,
       "tag": "0011_daily_typhoid_mary",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798457052918,
+      "tag": "0012_plain_the_initiative",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798457955153,
+      "tag": "0013_candidate_resumes_immutable",
+      "breakpoints": true
     }
   ]
 }

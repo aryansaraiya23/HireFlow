@@ -2,7 +2,7 @@
 
 **HireFlow** is a full-stack, dual-sided recruitment platform designed to connect candidates and recruiters through explainable semantic matching, real-time communication, concurrency-safe application workflows, and automated offer management.
 
-> **Project Status:** M10 (Semantic Search & Intelligent Matching) Complete — Gemini `gemini-embedding-001` embeddings on `pgvector`, calibrated hybrid matching with deterministic fallback, opt-in candidate discovery, job invitations, negation-aware evidence & `GCP` disambiguation, and exact SQL cosine similarity verified on the isolated `hireflow-test` Neon branch. **M11 (Resume Parsing)** is the next pending milestone.
+> **Project Status:** M11 (Resume Storage, Viewing & Profile Extraction) Complete & Accepted — Immutable PostgreSQL `bytea` PDF storage (`0012`–`0013` applied to production), private candidate/recruiter resume viewing, isolated Worker Thread PDF text extraction, explicit-consent Gemini `gemini-3.5-flash-lite` extraction with deterministic fallback & hardened response normalization, and candidate-controlled profile merging preserving M10 embeddings.
 
 ---
 
@@ -21,7 +21,7 @@ HireFlow addresses these problems in a single cohesive platform built as a **mod
 ## Main Features
 
 ### For Candidates
-- **Profile & Resume Extraction:** Create and manage professional profiles; upload PDF/DOCX resumes to extract structured profile data (skills, experience, education) for review and editing.
+- **Profile & Resume Extraction:** Create and manage professional profiles; upload PDF resumes (max `2 MB`, stored privately in PostgreSQL `bytea`) to extract structured profile data (skills, experience, education) for review, editing, and controlled merging.
 - **Job Discovery & Application Tracking:** Browse and search open roles, apply with one click, and track real-time application progress with a full status timeline.
 - **Real-Time Communication:** Direct, persistent in-app messaging with recruiters.
 - **Interviews, OAs & Calendar:** Receive interview/Online Assessment (OA) links, in-app reminders, and calendar exports (`.ics` / Google Calendar links).
@@ -58,7 +58,7 @@ HireFlow addresses these problems in a single cohesive platform built as a **mod
 - **Frontend:** [Vercel](https://vercel.com/) (Hobby Plan — free for personal/portfolio projects).
 - **Backend:** [Render](https://render.com/) (Free Web Service — 512 MB RAM, 750 hrs/month, spins down after 15 min inactivity).
 - **Database:** [Neon](https://neon.tech/) (Free Tier — persistent PostgreSQL with `pgvector`, 1 GB storage, no 30-day deletion) — *pending final approval over Render's 30-day expiring Postgres*.
-- **File Storage (Resumes / Offer PDFs):** External free object storage (e.g., Supabase Storage Free Tier) — *pending approval* (required because Render's local disk is ephemeral).
+- **File Storage:** Candidate resumes are stored privately in **Neon PostgreSQL `bytea`** (`candidate_resumes`, PDF only, max `2 MB`, immutable versions). Storage strategy for future generated offer PDFs remains pending deployment planning (Render's local disk is ephemeral).
 
 ---
 
@@ -84,6 +84,33 @@ Copy the example environment files before customizing local values:
    - `GET /api/auth/me` (session restoration)
    - `GET /api/auth/candidate/check` & `GET /api/auth/recruiter/check` (RBAC checks)
 
+### Resume Storage, Viewing & Profile Extraction (M11)
+- **Storage & Immutable Versioning (Migrations `0012` & `0013`):**
+  - PDF-only resumes (`<= 2 MB`, validated server-side via `%PDF-[12].\d` header, `%%EOF` marker, MIME type, filename, and SHA-256 hash) are stored directly in PostgreSQL `bytea` (`candidate_resumes`) — no local disk, public URLs, external storage, DOCX support, or OCR.
+  - Database trigger `candidate_resumes_immutable_trg` (`BEFORE UPDATE`, raising `P0001`) enforces immutability of bytes and metadata. Every upload inserts a new version and hard-deletes the previous version only when no application references it; referenced versions are always preserved.
+  - Composite foreign keys (`ON DELETE NO ACTION`) ensure `candidate_profiles.current_resume_version_id` and `applications.resume_version_id` can reference only the owning candidate's own resume rows. Multiple applications may share a single version without duplicating bytes.
+- **API Endpoints (`/api/resumes/*`):**
+  - `GET /api/resumes/me` — candidate's current resume metadata (never returns PDF bytes in JSON)
+  - `POST /api/resumes/me` — upload/replace current resume (`multipart/form-data` field `file`, `20 / 15 min` user-keyed rate limit)
+  - `DELETE /api/resumes/me` — remove current resume (sets pointer `NULL`; hard-deletes if unreferenced, preserves if referenced)
+  - `GET /api/resumes/me/view` & `GET /api/resumes/me/download` — private candidate `inline` / `attachment` PDF streaming
+  - `GET /api/resumes/applications/:applicationId/view` & `/download` — accessible only to the owning candidate or an active recruiter of the owning company; always serves the exact `applications.resume_version_id` snapshotted at application time (never the candidate's newer current resume). No raw `/:versionId` endpoint exists.
+  - `POST /api/resumes/me/extract` — candidate-triggered extraction (`10 / 15 min` rate limit, in-flight lock `409 EXTRACTION_IN_PROGRESS`, post-extraction freshness check `409 STALE_RESUME_VERSION`)
+- **Security Headers & Application Snapshotting:**
+  - Private PDF streams set `Content-Type: application/pdf`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, `Cross-Origin-Resource-Policy: same-site`, and RFC 5987 `Content-Disposition` filenames.
+  - `POST /api/applications` snapshots `current_resume_version_id` atomically under `jobs` → `resume:<userId>` lock ordering. `GET /api/applications/me` and `GET /api/jobs/:jobId/applications` include metadata-only `uploadedResume`.
+- **Extraction, Explicit Consent & Privacy Disclosures:**
+  - Uploading never auto-extracts. Text extraction runs via `unpdf` inside an isolated Node.js Worker Thread (V8 `resourceLimits`: `128 MB` old-gen / `16 MB` young-gen / `4 MB` stack; `10s` hard timeout calling `worker.terminate()`; max `2` concurrent workers; max `15` pages; max `50,000` chars; scanned/image-only PDFs rejected with `422 SCANNED_OR_UNREADABLE_PDF` while remaining valid uploads).
+  - Candidates explicitly choose `processingMode`: **`gemini`** (requires `geminiConsentAccepted: true`, else `400 GEMINI_CONSENT_REQUIRED`) or **`deterministic`** (local only; never calls Gemini even when `GEMINI_API_KEY` is configured).
+  - Before calling Gemini (`gemini-3.5-flash-lite`), emails, URLs/social links, phone numbers, addresses, known candidate names, and standalone header names are redacted (`20,000`-char cap). Because Google Gemini Free Tier may use submitted content to improve Google's products, the UI displays an explicit disclosure before consent, and `privacyNotice.geminiRequestSent` accurately reports whether redacted text was sent (including when a call later fails with HTTP errors, timeout, invalid JSON, or Zod validation failure).
+- **Deterministic Fallback, Normalization, Warnings & Diagnostics:**
+  - Failures (`missing_api_key`, `quota_exceeded`, `model_unavailable`, `timeout`, `provider_error`, `invalid_response`) fall back cleanly to local deterministic extraction (including pipe-delimited headers like `Software Engineer | Example Technologies | 2022 - 2025`).
+  - `normalizeGeminiSuggestions()` sanitizes Gemini payloads before strict Zod validation: converts `null` optional strings to `""`, trims oversized text/lists to schema limits, **never truncates** experience dates (`20` chars) or education years (`10` chars — extracting a single distinct 4-digit year or clearing), skips incomplete entries while preserving valid ones, strips unknown keys, and returns user-facing `warnings`.
+  - Sanitized server diagnostics log only `reason`, optional `httpStatus`, and Zod `{ path, code }` — never resume text, PII, prompts, response bodies, or API keys.
+- **Controlled Profile Merge & M10 Embedding Preservation:**
+  - `PUT /api/profiles/candidate/me` preserves backward compatibility for manual edits. Extraction-based saves require `expectedResumeVersionId` alongside `resumeSuggestions`, atomically locking the resume state (`409 STALE_RESUME_VERSION` with zero writes if the resume changed). Summary is `replace`-only; Skills, Experience, and Education support `append` (default) or `replace` with exact deduplication while preserving unselected fields verbatim. No-op merges skip clearing embeddings and skip `triggerCandidateEmbeddingSync`, preserving M10 embeddings.
+- **Frontend:** `CandidateResumeSection` and `ResumeExtractionModal` are embedded on `/candidate/profile`; `ResumeViewerModal` supports private viewing; recruiters access application-linked resumes directly from `/recruiter/jobs/:jobId/applicants`.
+
 ### Semantic Search & Matching (M10)
 - **Candidate Search & Recommendations:** Candidates can browse open jobs using keyword search or semantic search (`mode=semantic`), receive personalized profile-based recommendations on empty queries, search by company name (resolved dynamically from PostgreSQL), and view/respond to recruiter job invitations (`/candidate/invitations`).
 - **Recruiter Discovery & Ranking:** Active company recruiters can search discoverable candidates with natural-language queries and structured filters (`/recruiter/candidates`), rank discoverable candidates against a company job (`GET /api/jobs/:jobId/matches`), and sort applicants by contextual match score (`/recruiter/jobs/:jobId/applicants`).
@@ -102,7 +129,8 @@ Copy the example environment files before customizing local values:
   - `DELETE /api/auth/account` — requires `'DELETE'` confirmation + password verification; permanently deletes candidate profile & applications (preserving jobs/other candidates), while recruiter deletion preserves jobs & applications
 - **Job Deletion & Vacancies:**
   - `totalVacancies` (`>= 1`, default `1`) on jobs
-  - `DELETE /api/jobs/:jobId` — race-safe permanent deletion (`SELECT ... FOR UPDATE`) of `draft`, `open`, or `closed` jobs only when `0` applications exist (`409 JOB_HAS_APPLICATIONS` otherwise; recruiters can close jobs with applications)
+  - `DELETE /api/jobs/:jobId` — race-safe permanent deletion (`SELECT ... FOR UPDATE`) of `draft`, `open`, or `closed` jobs only when `0` applications exist (`409 JOB_HAS_APPLICATIONS` otherwise, directing recruiters to close the job instead to preserve application history). Deleting a zero-application job also atomically removes only that job's stale `job_invitation` notifications while preserving unrelated notifications, conversations, and messages.
+  - **Closing & Reopening:** Closing a job (`PATCH /api/jobs/:jobId/close`) blocks new applications and invitations (`409 JOB_NOT_OPEN`), preserves existing applications/history and pending invitations (accepting while closed returns `409 JOB_NOT_OPEN`; declining remains allowed), and hides the job from search/directory. Reopening (`PATCH /api/jobs/:jobId/publish`) preserves `publishedAt`, clears `closedAt`, and restores unexpired pending invitations while leaving expired invitations expired. Applied candidates retain read-only access to closed job details (`GET /api/jobs/:jobId`); non-applicants continue receiving `404`.
 - **Frontend Routes:**
   - `/companies` & `/companies/:companyIdOrSlug` — Company Directory and Company Detail pages
   - Danger Zone (`DeleteAccountModal`) on `/candidate/profile` and `/recruiter/profile`

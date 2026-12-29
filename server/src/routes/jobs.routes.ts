@@ -6,10 +6,12 @@ import { getDb } from '../db/index.js';
 import {
   applications,
   candidateProfiles,
+  candidateResumes,
   companies,
   companyMembers,
   jobInvitations,
   jobs,
+  notifications,
   users,
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
@@ -504,10 +506,27 @@ jobsRouter.delete(
 
         if (appCount > 0) {
           throw new AppError(
-            'Cannot permanently delete a job with existing applications. Close or archive it instead.',
+            'Cannot permanently delete a job with existing applications. Close it instead to preserve application history.',
             409,
             'JOB_HAS_APPLICATIONS',
           );
+        }
+
+        const jobInvRows = await tx
+          .select({ id: jobInvitations.id })
+          .from(jobInvitations)
+          .where(eq(jobInvitations.jobId, jobId));
+        const invitationIds = jobInvRows.map((inv) => inv.id);
+
+        if (invitationIds.length > 0) {
+          await tx
+            .delete(notifications)
+            .where(
+              and(
+                eq(notifications.type, 'job_invitation'),
+                inArray(notifications.referenceId, invitationIds),
+              ),
+            );
         }
 
         await tx
@@ -808,6 +827,10 @@ jobsRouter.get(
           version: applications.version,
           coverNote: applications.coverNote,
           resumeUrlSnapshot: applications.resumeUrlSnapshot,
+          uploadedResumeId: candidateResumes.id,
+          uploadedResumeFilename: candidateResumes.originalFilename,
+          uploadedResumeSizeBytes: candidateResumes.sizeBytes,
+          uploadedResumeCreatedAt: candidateResumes.createdAt,
           appliedAt: applications.appliedAt,
           candidateUserId: users.id,
           fullName: users.fullName,
@@ -831,6 +854,13 @@ jobsRouter.get(
         .from(applications)
         .innerJoin(users, eq(applications.candidateUserId, users.id))
         .leftJoin(candidateProfiles, eq(users.id, candidateProfiles.userId))
+        .leftJoin(
+          candidateResumes,
+          and(
+            eq(candidateResumes.id, applications.resumeVersionId),
+            eq(candidateResumes.candidateUserId, applications.candidateUserId),
+          ),
+        )
         .where(eq(applications.jobId, jobId))
         .orderBy(desc(applications.appliedAt));
 
@@ -886,10 +916,26 @@ jobsRouter.get(
             embeddingStatus: _es,
             embeddingModel: _em,
             semanticSimilarity: _ss,
+            uploadedResumeId,
+            uploadedResumeFilename,
+            uploadedResumeSizeBytes,
+            uploadedResumeCreatedAt,
             ...publicApplicant
           } = row;
           return {
             ...publicApplicant,
+            uploadedResume:
+              uploadedResumeId &&
+              uploadedResumeFilename &&
+              uploadedResumeSizeBytes &&
+              uploadedResumeCreatedAt
+                ? {
+                    id: uploadedResumeId,
+                    originalFilename: uploadedResumeFilename,
+                    sizeBytes: uploadedResumeSizeBytes,
+                    createdAt: uploadedResumeCreatedAt,
+                  }
+                : null,
             match,
           };
         }),
@@ -1444,27 +1490,6 @@ jobsRouter.get('/:jobId', async (req: Request, res: Response, next: NextFunction
       throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
     }
 
-    if (row.status !== 'open') {
-      if (req.user?.role !== 'recruiter') {
-        throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
-      }
-      const [member] = await db
-        .select({ id: companyMembers.id })
-        .from(companyMembers)
-        .where(
-          and(
-            eq(companyMembers.companyId, row.companyId),
-            eq(companyMembers.userId, req.user.userId),
-            eq(companyMembers.status, 'active'),
-          ),
-        )
-        .limit(1);
-
-      if (!member) {
-        throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
-      }
-    }
-
     let hasApplied = false;
     if (req.user?.role === 'candidate') {
       const [existingApp] = await db
@@ -1473,6 +1498,32 @@ jobsRouter.get('/:jobId', async (req: Request, res: Response, next: NextFunction
         .where(and(eq(applications.jobId, jobId), eq(applications.candidateUserId, req.user.userId)))
         .limit(1);
       hasApplied = Boolean(existingApp);
+    }
+
+    if (row.status !== 'open') {
+      if (req.user?.role === 'candidate') {
+        if (!hasApplied) {
+          throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
+        }
+      } else if (req.user?.role === 'recruiter') {
+        const [member] = await db
+          .select({ id: companyMembers.id })
+          .from(companyMembers)
+          .where(
+            and(
+              eq(companyMembers.companyId, row.companyId),
+              eq(companyMembers.userId, req.user.userId),
+              eq(companyMembers.status, 'active'),
+            ),
+          )
+          .limit(1);
+
+        if (!member) {
+          throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
+        }
+      } else {
+        throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
+      }
     }
 
     res.status(200).json({
