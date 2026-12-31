@@ -1,10 +1,14 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { getDb } from '../db/index.js';
-import { jobInvitations, jobs, notifications, type JobStatus } from '../db/schema.js';
+import { getDb, type HireFlowDb } from '../db/index.js';
+import { jobInvitations, jobs, notifications, type JobStatus, type UserRole } from '../db/schema.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import {
+  getInaccessibleApplicationIdsForRecruiter,
+  getInaccessibleConversationIdsForRecruiter,
+} from '../utils/conversationAuth.js';
 
 export const notificationsRouter = Router();
 
@@ -21,6 +25,90 @@ const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+async function buildAccessibleNotificationScope(
+  db: HireFlowDb,
+  user: { userId: string; role: UserRole },
+): Promise<{
+  baseCondition: SQL;
+  inaccessibleConvIds: Set<string>;
+  inaccessibleAppIds: Set<string>;
+}> {
+  const inaccessibleConvIds = new Set<string>();
+  const inaccessibleAppIds = new Set<string>();
+  if (user.role !== 'recruiter') {
+    return {
+      baseCondition: eq(notifications.userId, user.userId),
+      inaccessibleConvIds,
+      inaccessibleAppIds,
+    };
+  }
+
+  const refRows = await db
+    .selectDistinct({
+      type: notifications.type,
+      referenceId: notifications.referenceId,
+    })
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.userId, user.userId),
+        inArray(notifications.type, ['new_message', 'application_update']),
+        isNotNull(notifications.referenceId),
+      ),
+    );
+
+  const convIds = refRows
+    .filter((r) => r.type === 'new_message' && typeof r.referenceId === 'string')
+    .map((r) => r.referenceId as string);
+  const appIds = refRows
+    .filter((r) => r.type === 'application_update' && typeof r.referenceId === 'string')
+    .map((r) => r.referenceId as string);
+
+  const [hiddenConvIds, hiddenAppIds] = await Promise.all([
+    convIds.length > 0
+      ? getInaccessibleConversationIdsForRecruiter(db, user.userId, convIds)
+      : Promise.resolve([]),
+    appIds.length > 0
+      ? getInaccessibleApplicationIdsForRecruiter(db, user.userId, appIds)
+      : Promise.resolve([]),
+  ]);
+
+  for (const id of hiddenConvIds) {
+    inaccessibleConvIds.add(id);
+  }
+  for (const id of hiddenAppIds) {
+    inaccessibleAppIds.add(id);
+  }
+
+  const clauses: SQL[] = [eq(notifications.userId, user.userId)];
+
+  if (hiddenConvIds.length > 0) {
+    clauses.push(
+      or(
+        ne(notifications.type, 'new_message'),
+        isNull(notifications.referenceId),
+        notInArray(notifications.referenceId, hiddenConvIds),
+      )!,
+    );
+  }
+
+  if (hiddenAppIds.length > 0) {
+    clauses.push(
+      or(
+        ne(notifications.type, 'application_update'),
+        isNull(notifications.referenceId),
+        notInArray(notifications.referenceId, hiddenAppIds),
+      )!,
+    );
+  }
+
+  return {
+    baseCondition: clauses.length === 1 ? clauses[0] : and(...clauses)!,
+    inaccessibleConvIds,
+    inaccessibleAppIds,
+  };
+}
+
 // List authenticated user's notifications with pagination and unread count
 notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -35,7 +123,8 @@ notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
     const db = getDb();
     const offset = (page - 1) * limit;
 
-    const conditions = [eq(notifications.userId, userId)];
+    const { baseCondition } = await buildAccessibleNotificationScope(db, req.user!);
+    const conditions: SQL[] = [baseCondition];
     if (unreadOnly) {
       conditions.push(eq(notifications.isRead, false));
     }
@@ -50,7 +139,7 @@ notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
     const [{ unreadCount }] = await db
       .select({ unreadCount: sql<number>`count(*)::int` })
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)));
+      .where(and(baseCondition, eq(notifications.isRead, false)));
 
     const rows = await db
       .select()
@@ -116,17 +205,17 @@ notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
   }
 });
 
-// Mark all unread notifications for the authenticated user as read
+// Mark all unread accessible notifications for the authenticated user as read
 notificationsRouter.patch('/read-all', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = req.user!.userId;
     const db = getDb();
     const now = new Date();
+    const { baseCondition } = await buildAccessibleNotificationScope(db, req.user!);
 
     const updated = await db
       .update(notifications)
       .set({ isRead: true, readAt: now })
-      .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)))
+      .where(and(baseCondition, eq(notifications.isRead, false)))
       .returning({ id: notifications.id });
 
     res.status(200).json({
@@ -141,7 +230,7 @@ notificationsRouter.patch('/read-all', async (req: Request, res: Response, next:
   }
 });
 
-// Mark a single notification as read (ownership-enforced)
+// Mark a single notification as read (ownership & company-membership enforced)
 notificationsRouter.patch(
   '/:notificationId/read',
   async (req: Request, res: Response, next: NextFunction) => {
@@ -155,30 +244,51 @@ notificationsRouter.patch(
       const userId = req.user!.userId;
       const db = getDb();
       const now = new Date();
+      const { baseCondition, inaccessibleConvIds, inaccessibleAppIds } =
+        await buildAccessibleNotificationScope(db, req.user!);
+
+      const [existing] = await db
+        .select({
+          id: notifications.id,
+          userId: notifications.userId,
+          type: notifications.type,
+          referenceId: notifications.referenceId,
+        })
+        .from(notifications)
+        .where(eq(notifications.id, notificationId))
+        .limit(1);
+
+      if (!existing) {
+        throw new AppError('Notification not found.', 404, 'NOTIFICATION_NOT_FOUND');
+      }
+      if (existing.userId !== userId) {
+        throw new AppError('You do not have permission to modify this notification.', 403, 'FORBIDDEN');
+      }
+      if (
+        (existing.type === 'new_message' &&
+          existing.referenceId !== null &&
+          inaccessibleConvIds.has(existing.referenceId)) ||
+        (existing.type === 'application_update' &&
+          existing.referenceId !== null &&
+          inaccessibleAppIds.has(existing.referenceId))
+      ) {
+        throw new AppError('You do not have permission to modify this notification.', 403, 'FORBIDDEN');
+      }
 
       const [updated] = await db
         .update(notifications)
         .set({ isRead: true, readAt: now })
-        .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
+        .where(and(eq(notifications.id, notificationId), baseCondition))
         .returning();
 
       if (!updated) {
-        const [existing] = await db
-          .select({ id: notifications.id, userId: notifications.userId })
-          .from(notifications)
-          .where(eq(notifications.id, notificationId))
-          .limit(1);
-
-        if (!existing) {
-          throw new AppError('Notification not found.', 404, 'NOTIFICATION_NOT_FOUND');
-        }
         throw new AppError('You do not have permission to modify this notification.', 403, 'FORBIDDEN');
       }
 
       const [{ unreadCount }] = await db
         .select({ unreadCount: sql<number>`count(*)::int` })
         .from(notifications)
-        .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)));
+        .where(and(baseCondition, eq(notifications.isRead, false)));
 
       res.status(200).json({
         success: true,
@@ -193,15 +303,15 @@ notificationsRouter.patch(
   },
 );
 
-// Hard-delete all notifications for the authenticated user
+// Hard-delete all accessible notifications (preserves hidden historical notifications)
 notificationsRouter.delete('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = req.user!.userId;
     const db = getDb();
+    const { baseCondition } = await buildAccessibleNotificationScope(db, req.user!);
 
     const deleted = await db
       .delete(notifications)
-      .where(eq(notifications.userId, userId))
+      .where(baseCondition)
       .returning({ id: notifications.id });
 
     res.status(200).json({
@@ -216,7 +326,7 @@ notificationsRouter.delete('/', async (req: Request, res: Response, next: NextFu
   }
 });
 
-// Hard-delete a single notification (ownership-enforced)
+// Hard-delete a single notification (ownership & company-membership enforced)
 notificationsRouter.delete(
   '/:notificationId',
   async (req: Request, res: Response, next: NextFunction) => {
@@ -229,22 +339,51 @@ notificationsRouter.delete(
       const notificationId = idCheck.data;
       const userId = req.user!.userId;
       const db = getDb();
+      const { baseCondition, inaccessibleConvIds, inaccessibleAppIds } =
+        await buildAccessibleNotificationScope(db, req.user!);
+
+      const [existing] = await db
+        .select({
+          id: notifications.id,
+          userId: notifications.userId,
+          type: notifications.type,
+          referenceId: notifications.referenceId,
+        })
+        .from(notifications)
+        .where(eq(notifications.id, notificationId))
+        .limit(1);
+
+      if (!existing) {
+        throw new AppError('Notification not found.', 404, 'NOTIFICATION_NOT_FOUND');
+      }
+      if (existing.userId !== userId) {
+        throw new AppError(
+          'You do not have permission to delete this notification.',
+          403,
+          'FORBIDDEN',
+        );
+      }
+      if (
+        (existing.type === 'new_message' &&
+          existing.referenceId !== null &&
+          inaccessibleConvIds.has(existing.referenceId)) ||
+        (existing.type === 'application_update' &&
+          existing.referenceId !== null &&
+          inaccessibleAppIds.has(existing.referenceId))
+      ) {
+        throw new AppError(
+          'You do not have permission to delete this notification.',
+          403,
+          'FORBIDDEN',
+        );
+      }
 
       const [deleted] = await db
         .delete(notifications)
-        .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
+        .where(and(eq(notifications.id, notificationId), baseCondition))
         .returning({ id: notifications.id });
 
       if (!deleted) {
-        const [existing] = await db
-          .select({ id: notifications.id })
-          .from(notifications)
-          .where(eq(notifications.id, notificationId))
-          .limit(1);
-
-        if (!existing) {
-          throw new AppError('Notification not found.', 404, 'NOTIFICATION_NOT_FOUND');
-        }
         throw new AppError(
           'You do not have permission to delete this notification.',
           403,
@@ -255,7 +394,7 @@ notificationsRouter.delete(
       const [{ unreadCount }] = await db
         .select({ unreadCount: sql<number>`count(*)::int` })
         .from(notifications)
-        .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)));
+        .where(and(baseCondition, eq(notifications.isRead, false)));
 
       res.status(200).json({
         success: true,

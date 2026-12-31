@@ -818,6 +818,15 @@ export interface ConversationLastMessage {
   createdAt: string;
 }
 
+export interface ConversationReadOnlyState {
+  canSend: boolean;
+  isReadOnly: boolean;
+  readOnlyReason: 'recruiter_inactive' | 'ambiguous_company' | null;
+  readOnlyNotice: string | null;
+  isAmbiguous: boolean;
+  recruiterActive: boolean;
+}
+
 export interface ConversationSummary {
   id: string;
   type: ConversationType;
@@ -831,6 +840,12 @@ export interface ConversationSummary {
   unreadCount: number;
   lastMessageAt: string | null;
   lastReadAt: string | null;
+  canSend?: boolean;
+  isReadOnly?: boolean;
+  readOnlyReason?: 'recruiter_inactive' | 'ambiguous_company' | null;
+  readOnlyNotice?: string | null;
+  isAmbiguous?: boolean;
+  recruiterActive?: boolean;
 }
 
 export interface ChatMessage {
@@ -907,6 +922,7 @@ export function fetchConversationMessages(
 ): Promise<{
   messages: ChatMessage[];
   pagination: { page: number; limit: number; total: number; totalPages: number };
+  conversationState?: ConversationReadOnlyState;
 }> {
   return apiRequest(`/conversations/${conversationId}/messages?page=${page}&limit=${limit}`);
 }

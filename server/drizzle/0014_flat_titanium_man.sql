@@ -1,0 +1,2 @@
+DROP INDEX "conversations_type_pair_uidx";--> statement-breakpoint
+CREATE UNIQUE INDEX "conversations_type_company_pair_uidx" ON "conversations" USING btree ("type","company_id","participant_pair_key");

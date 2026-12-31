@@ -38,8 +38,10 @@ import {
   sendConversationMessage,
   type ChatMessage,
   type CompanyColleague,
+  type ConversationReadOnlyState,
   type ConversationSummary,
 } from '../../lib/api';
+import { parseMessageLinks } from '../../lib/linkify';
 
 function formatShortTime(iso: string | null): string {
   if (!iso) return '';
@@ -94,6 +96,7 @@ export function MessagesPage() {
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [threadState, setThreadState] = useState<ConversationReadOnlyState | null>(null);
 
   // Composer state
   const [draft, setDraft] = useState('');
@@ -116,6 +119,12 @@ export function MessagesPage() {
     () => conversations.find((c) => c.id === selectedIdParam) ?? null,
     [conversations, selectedIdParam],
   );
+
+  const isActiveReadOnly = Boolean(threadState?.isReadOnly ?? activeConversation?.isReadOnly);
+  const activeReadOnlyNotice =
+    threadState?.readOnlyNotice ??
+    activeConversation?.readOnlyNotice ??
+    (isActiveReadOnly ? 'This recruiter is no longer at this company.' : null);
 
   const loadConversations = useCallback(async () => {
     setIsLoadingConversations(true);
@@ -141,6 +150,7 @@ export function MessagesPage() {
     if (!selectedIdParam) {
       setMessages([]);
       setMessagesError(null);
+      setThreadState(null);
       return;
     }
 
@@ -150,6 +160,7 @@ export function MessagesPage() {
     setMessagesTotalPages(1);
     setMessagesError(null);
     setSendError(null);
+    setThreadState(null);
     setIsLoadingMessages(true);
 
     const loadInitialThread = async () => {
@@ -158,6 +169,9 @@ export function MessagesPage() {
         if (!active) return;
         shouldScrollToBottomRef.current = true;
         setMessages(res.messages);
+        if (res.conversationState) {
+          setThreadState(res.conversationState);
+        }
         setMessagesPage(res.pagination.page);
         setMessagesTotalPages(res.pagination.totalPages);
 
@@ -303,7 +317,7 @@ export function MessagesPage() {
   };
 
   const submitMessage = async () => {
-    if (!selectedIdParam || isSending) return;
+    if (!selectedIdParam || isSending || isActiveReadOnly) return;
     const trimmed = draft.trim();
     if (!trimmed) return;
 
@@ -524,6 +538,11 @@ export function MessagesPage() {
                             >
                               {isInternal ? 'Internal' : 'External'}
                             </span>
+                            {conv.isReadOnly && (
+                              <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                                Read-only
+                              </span>
+                            )}
                           </div>
                           <p className="truncate text-[11px] text-slate-500">
                             {isRecruiterViewingCandidate ? (
@@ -738,7 +757,27 @@ export function MessagesPage() {
                                     : 'rounded-bl-sm border border-slate-200 bg-white text-slate-800'
                                 }`}
                               >
-                                <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                                <p className="whitespace-pre-wrap break-words">
+                                  {parseMessageLinks(msg.body).map((segment, index) =>
+                                    segment.type === 'link' ? (
+                                      <a
+                                        key={`${msg.id}-link-${index}`}
+                                        href={segment.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className={`break-all underline underline-offset-2 transition ${
+                                          isMine
+                                            ? 'text-white decoration-indigo-200 hover:decoration-white'
+                                            : 'text-indigo-600 decoration-indigo-300 hover:text-indigo-800'
+                                        }`}
+                                      >
+                                        {segment.value}
+                                      </a>
+                                    ) : (
+                                      <span key={`${msg.id}-text-${index}`}>{segment.value}</span>
+                                    ),
+                                  )}
+                                </p>
                               </div>
                               <span className="mt-1 px-1 text-[10px] text-slate-400">
                                 {isMine ? 'You' : msg.senderName} ·{' '}
@@ -758,6 +797,15 @@ export function MessagesPage() {
                     onSubmit={handleFormSubmit}
                     className="border-t border-slate-200 bg-white p-3 sm:px-6 sm:py-4"
                   >
+                    {isActiveReadOnly && activeReadOnlyNotice && (
+                      <div
+                        role="status"
+                        className="mb-2.5 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                      >
+                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                        <span>{activeReadOnlyNotice}</span>
+                      </div>
+                    )}
                     {sendError && (
                       <p className="mb-2 text-xs font-medium text-rose-600">{sendError}</p>
                     )}
@@ -767,14 +815,19 @@ export function MessagesPage() {
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onKeyDown={handleComposerKeyDown}
+                        disabled={isActiveReadOnly}
                         maxLength={4000}
-                        placeholder="Write a message… (Enter to send)"
+                        placeholder={
+                          isActiveReadOnly
+                            ? activeReadOnlyNotice ?? 'Messaging is disabled for this conversation.'
+                            : 'Write a message… (Enter to send)'
+                        }
                         aria-label="Message body"
-                        className="max-h-32 min-h-[42px] flex-1 resize-y rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                        className="max-h-32 min-h-[42px] flex-1 resize-y rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                       />
                       <button
                         type="submit"
-                        disabled={isSending || !draft.trim()}
+                        disabled={isActiveReadOnly || isSending || !draft.trim()}
                         aria-label="Send message"
                         className="inline-flex h-[42px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >

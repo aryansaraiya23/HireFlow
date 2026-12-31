@@ -1,16 +1,16 @@
 import type { Server as HttpServer } from 'node:http';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
 import { env } from './config/env.js';
 import { getDb } from './db/index.js';
 import {
-  companyMembers,
   conversationParticipants,
   conversations,
   users,
   type UserRole,
 } from './db/schema.js';
+import { getActiveMembershipKeys, isConversationAmbiguous } from './utils/conversationAuth.js';
 import { verifySocketToken } from './utils/jwt.js';
 
 export interface SocketUserData {
@@ -41,7 +41,7 @@ async function canJoinConversation(conversationId: string, userId: string): Prom
   const db = getDb();
 
   const [user] = await db
-    .select({ id: users.id, deletedAt: users.deletedAt })
+    .select({ id: users.id, role: users.role, deletedAt: users.deletedAt })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
@@ -61,8 +61,13 @@ async function canJoinConversation(conversationId: string, userId: string): Prom
   }
 
   const participants = await db
-    .select({ userId: conversationParticipants.userId })
+    .select({
+      userId: conversationParticipants.userId,
+      role: users.role,
+      deletedAt: users.deletedAt,
+    })
     .from(conversationParticipants)
+    .innerJoin(users, eq(conversationParticipants.userId, users.id))
     .where(eq(conversationParticipants.conversationId, conversationId));
 
   const isParticipant = participants.some((p) => p.userId === userId);
@@ -70,25 +75,27 @@ async function canJoinConversation(conversationId: string, userId: string): Prom
     return false;
   }
 
+  const ambiguous = await isConversationAmbiguous(db, conv.id, conv.companyId);
+
   if (conv.type === 'recruiter_internal') {
+    if (ambiguous || user.role !== 'recruiter') return false;
+
     const participantIds = participants.map((p) => p.userId);
-    if (participantIds.length === 0) return false;
+    if (participantIds.length < 2) return false;
+    if (participants.some((p) => p.role !== 'recruiter' || p.deletedAt !== null)) return false;
 
-    const activeMembers = await db
-      .select({ userId: companyMembers.userId })
-      .from(companyMembers)
-      .where(
-        and(
-          eq(companyMembers.companyId, conv.companyId),
-          inArray(companyMembers.userId, participantIds),
-          eq(companyMembers.status, 'active'),
-        ),
-      );
+    const activeKeys = await getActiveMembershipKeys(db, [conv.companyId], participantIds);
+    return participantIds.every((pid) => activeKeys.has(`${conv.companyId}:${pid}`));
+  }
 
-    // Every participant in an internal thread must still be an active member of that company
-    if (activeMembers.length !== participantIds.length) {
-      return false;
-    }
+  // candidate_recruiter:
+  // - Recruiters must have active membership in the conversation's company AND the
+  //   conversation must not be contaminated with another company's applications.
+  // - Candidates retain read-only historical room access.
+  if (user.role === 'recruiter') {
+    if (ambiguous) return false;
+    const activeKeys = await getActiveMembershipKeys(db, [conv.companyId], [userId]);
+    return activeKeys.has(`${conv.companyId}:${userId}`);
   }
 
   return true;
@@ -230,25 +237,32 @@ export function evictConversationRooms(conversationIds: string[]): void {
   }
 }
 
-export async function evictUserFromCompanyInternalConversations(
+export async function evictUserFromCompanyConversations(
   userId: string,
   companyId: string,
 ): Promise<void> {
   if (!ioInstance) return;
   const db = getDb();
-  const internalConvs = await db
+  const companyConvs = await db
     .select({ id: conversations.id })
     .from(conversations)
-    .where(and(eq(conversations.companyId, companyId), eq(conversations.type, 'recruiter_internal')));
+    .where(eq(conversations.companyId, companyId));
 
-  if (internalConvs.length === 0) return;
+  if (companyConvs.length === 0) return;
 
   const sockets = await ioInstance.in(userRoom(userId)).fetchSockets();
   for (const s of sockets) {
-    for (const conv of internalConvs) {
+    for (const conv of companyConvs) {
       s.leave(conversationRoom(conv.id));
     }
   }
+}
+
+export async function evictUserFromCompanyInternalConversations(
+  userId: string,
+  companyId: string,
+): Promise<void> {
+  return evictUserFromCompanyConversations(userId, companyId);
 }
 
 export async function closeSocketServer(): Promise<void> {

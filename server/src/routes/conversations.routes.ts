@@ -16,9 +16,16 @@ import {
   recruiterProfiles,
   users,
 } from '../db/schema.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireAuth, requireRole, type AuthenticatedUser } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { emitToConversation, emitToUser } from '../socket.js';
+import {
+  AMBIGUOUS_CONVERSATION_NOTICE,
+  RECRUITER_INACTIVE_NOTICE,
+  evaluateConversationsForUser,
+  getActiveMembershipKeys,
+  isConversationAmbiguous,
+} from '../utils/conversationAuth.js';
 
 export const conversationsRouter = Router();
 
@@ -56,7 +63,7 @@ function isPgUniqueViolation(err: unknown): boolean {
   return record.code === '23505' || record.cause?.code === '23505';
 }
 
-async function assertConversationAccess(conversationId: string, userId: string) {
+async function assertConversationAccess(conversationId: string, user: AuthenticatedUser) {
   const db = getDb();
 
   const [conv] = await db
@@ -75,7 +82,7 @@ async function assertConversationAccess(conversationId: string, userId: string) 
     .where(
       and(
         eq(conversationParticipants.conversationId, conversationId),
-        eq(conversationParticipants.userId, userId),
+        eq(conversationParticipants.userId, user.userId),
       ),
     )
     .limit(1);
@@ -84,29 +91,32 @@ async function assertConversationAccess(conversationId: string, userId: string) 
     throw new AppError('You are not a participant in this conversation.', 403, 'FORBIDDEN');
   }
 
-  if (conv.type === 'recruiter_internal') {
-    const [activeMember] = await db
-      .select({ id: companyMembers.id })
-      .from(companyMembers)
-      .where(
-        and(
-          eq(companyMembers.companyId, conv.companyId),
-          eq(companyMembers.userId, userId),
-          eq(companyMembers.status, 'active'),
-        ),
-      )
-      .limit(1);
+  const accessMap = await evaluateConversationsForUser(
+    db,
+    { userId: user.userId, role: user.role },
+    [conv],
+  );
+  const access = accessMap.get(conv.id)!;
 
-    if (!activeMember) {
-      throw new AppError(
-        'Only active company members can access internal company conversations.',
-        403,
-        'FORBIDDEN',
-      );
-    }
+  if (user.role === 'recruiter' && access.isAmbiguous) {
+    throw new AppError(
+      'This conversation cannot be accessed because it contains cross-company records.',
+      403,
+      'CONVERSATION_AMBIGUOUS',
+    );
   }
 
-  return { conversation: conv, participant };
+  if (!access.canAccess) {
+    throw new AppError(
+      conv.type === 'recruiter_internal'
+        ? 'Only active company members can access internal company conversations.'
+        : 'Only active members of this company can access this conversation.',
+      403,
+      'FORBIDDEN',
+    );
+  }
+
+  return { conversation: conv, participant, access };
 }
 
 // Recruiter: list other active colleagues in the same company for internal messaging
@@ -189,21 +199,15 @@ conversationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
       return;
     }
 
-    // Verify active company membership for any recruiter_internal threads
-    let activeCompanyId: string | null = null;
-    if (req.user!.role === 'recruiter') {
-      const [activeMember] = await db
-        .select({ companyId: companyMembers.companyId })
-        .from(companyMembers)
-        .where(and(eq(companyMembers.userId, userId), eq(companyMembers.status, 'active')))
-        .limit(1);
-      activeCompanyId = activeMember?.companyId ?? null;
-    }
+    // Evaluate company membership and cross-company ambiguity across all conversations
+    const accessMap = await evaluateConversationsForUser(
+      db,
+      { userId, role: req.user!.role },
+      myParticipations.map((r) => r.conversation),
+    );
 
     const accessible = myParticipations.filter(
-      (row) =>
-        row.conversation.type !== 'recruiter_internal' ||
-        (activeCompanyId !== null && row.conversation.companyId === activeCompanyId),
+      (row) => accessMap.get(row.conversation.id)?.canAccess === true,
     );
 
     if (accessible.length === 0) {
@@ -299,6 +303,7 @@ conversationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
         // Recruiters viewing a candidate_recruiter thread should see candidate & job context, not their own company name
         const exposeCompanyContext =
           conversation.type === 'recruiter_internal' || req.user!.role === 'candidate';
+        const access = accessMap.get(conversation.id)!;
 
         return {
           id: conversation.id,
@@ -321,6 +326,12 @@ conversationsRouter.get('/', async (req: Request, res: Response, next: NextFunct
           unreadCount,
           lastMessageAt: conversation.lastMessageAt,
           lastReadAt: myLastReadAt,
+          canSend: access.canSend,
+          isReadOnly: access.isReadOnly,
+          readOnlyReason: access.readOnlyReason,
+          readOnlyNotice: access.readOnlyNotice,
+          isAmbiguous: access.isAmbiguous,
+          recruiterActive: access.recruiterActive,
         };
       }),
     );
@@ -554,6 +565,7 @@ conversationsRouter.post('/', async (req: Request, res: Response, next: NextFunc
         .where(
           and(
             eq(conversations.type, type),
+            eq(conversations.companyId, resolvedCompanyId),
             eq(conversations.participantPairKey, pairKey),
           ),
         )
@@ -561,12 +573,46 @@ conversationsRouter.post('/', async (req: Request, res: Response, next: NextFunc
       return existing ?? null;
     };
 
-    const linkApplicationAndCollect = async (convId: string) => {
+    const assertExistingReusable = async (existingConv: typeof conversations.$inferSelect) => {
+      if (existingConv.companyId !== resolvedCompanyId) {
+        throw new AppError(
+          'Conversation company does not match the requested company.',
+          409,
+          'COMPANY_MISMATCH',
+        );
+      }
+      const ambiguous = await isConversationAmbiguous(db, existingConv.id, existingConv.companyId);
+      if (ambiguous) {
+        throw new AppError(
+          'This conversation cannot be reused because it contains cross-company records.',
+          senderRole === 'recruiter' ? 403 : 409,
+          'CONVERSATION_AMBIGUOUS',
+        );
+      }
+    };
+
+    const linkApplicationAndCollect = async (existingConv: typeof conversations.$inferSelect) => {
       if (applicationId) {
+        // Defense-in-depth: re-verify application job belongs strictly to existingConv.companyId
+        const [appCompanyRow] = await db
+          .select({ companyId: jobs.companyId })
+          .from(applications)
+          .innerJoin(jobs, eq(applications.jobId, jobs.id))
+          .where(eq(applications.id, applicationId))
+          .limit(1);
+
+        if (!appCompanyRow || appCompanyRow.companyId !== existingConv.companyId) {
+          throw new AppError(
+            'Cannot link an application belonging to a different company.',
+            409,
+            'COMPANY_MISMATCH',
+          );
+        }
+
         await db
           .insert(conversationApplications)
           .values({
-            conversationId: convId,
+            conversationId: existingConv.id,
             applicationId,
           })
           .onConflictDoNothing();
@@ -574,14 +620,15 @@ conversationsRouter.post('/', async (req: Request, res: Response, next: NextFunc
       const linked = await db
         .select({ applicationId: conversationApplications.applicationId })
         .from(conversationApplications)
-        .where(eq(conversationApplications.conversationId, convId))
+        .where(eq(conversationApplications.conversationId, existingConv.id))
         .orderBy(desc(conversationApplications.linkedAt));
       return linked.map((r) => r.applicationId);
     };
 
     const existing = await findExisting();
     if (existing) {
-      const applicationIds = await linkApplicationAndCollect(existing.id);
+      await assertExistingReusable(existing);
+      const applicationIds = await linkApplicationAndCollect(existing);
       res.status(200).json({
         success: true,
         data: {
@@ -647,7 +694,8 @@ conversationsRouter.post('/', async (req: Request, res: Response, next: NextFunc
       if (isPgUniqueViolation(err)) {
         const raceExisting = await findExisting();
         if (raceExisting) {
-          const applicationIds = await linkApplicationAndCollect(raceExisting.id);
+          await assertExistingReusable(raceExisting);
+          const applicationIds = await linkApplicationAndCollect(raceExisting);
           res.status(200).json({
             success: true,
             data: {
@@ -686,7 +734,7 @@ conversationsRouter.get(
 
       const conversationId = idCheck.data;
       const { page, limit } = parsedQuery.data;
-      await assertConversationAccess(conversationId, req.user!.userId);
+      const { access } = await assertConversationAccess(conversationId, req.user!);
 
       const db = getDb();
       const offset = (page - 1) * limit;
@@ -725,6 +773,14 @@ conversationsRouter.get(
             total,
             totalPages: Math.max(1, Math.ceil(total / limit)),
           },
+          conversationState: {
+            canSend: access.canSend,
+            isReadOnly: access.isReadOnly,
+            readOnlyReason: access.readOnlyReason,
+            readOnlyNotice: access.readOnlyNotice,
+            isAmbiguous: access.isAmbiguous,
+            recruiterActive: access.recruiterActive,
+          },
         },
       });
     } catch (err) {
@@ -751,12 +807,82 @@ conversationsRouter.post(
 
       const conversationId = idCheck.data;
       const senderId = req.user!.userId;
-      await assertConversationAccess(conversationId, senderId);
+      const { conversation, access } = await assertConversationAccess(conversationId, req.user!);
+
+      if (access.isAmbiguous) {
+        throw new AppError(AMBIGUOUS_CONVERSATION_NOTICE, 403, 'CONVERSATION_AMBIGUOUS');
+      }
+
+      if (!access.canSend) {
+        throw new AppError(
+          conversation.type === 'recruiter_internal'
+            ? 'Cannot send message because a recipient is no longer an active member of this company.'
+            : RECRUITER_INACTIVE_NOTICE,
+          403,
+          conversation.type === 'recruiter_internal'
+            ? 'RECIPIENT_NOT_ACTIVE'
+            : 'RECRUITER_NOT_ACTIVE',
+        );
+      }
 
       const db = getDb();
       const body = parsed.data.body;
 
       const txResult = await db.transaction(async (tx) => {
+        // Re-verify active company membership inside transaction before persisting message or notification
+        const participantRows = await tx
+          .select({
+            userId: conversationParticipants.userId,
+            role: users.role,
+            deletedAt: users.deletedAt,
+          })
+          .from(conversationParticipants)
+          .innerJoin(users, eq(conversationParticipants.userId, users.id))
+          .where(eq(conversationParticipants.conversationId, conversationId));
+
+        const recruiterIds = participantRows
+          .filter((p) => p.role === 'recruiter')
+          .map((p) => p.userId);
+        const activeKeys = await getActiveMembershipKeys(
+          tx as unknown as typeof db,
+          [conversation.companyId],
+          recruiterIds,
+        );
+
+        const recipientRow = participantRows.find((p) => p.userId !== senderId) ?? null;
+
+        if (conversation.type === 'recruiter_internal') {
+          const senderActive = activeKeys.has(`${conversation.companyId}:${senderId}`);
+          if (!senderActive) {
+            throw new AppError(
+              'Only active company members can send internal messages.',
+              403,
+              'FORBIDDEN',
+            );
+          }
+          if (
+            !recipientRow ||
+            recipientRow.role !== 'recruiter' ||
+            recipientRow.deletedAt !== null ||
+            !activeKeys.has(`${conversation.companyId}:${recipientRow.userId}`)
+          ) {
+            throw new AppError(
+              'Cannot send message because a recipient is no longer an active member of this company.',
+              403,
+              'RECIPIENT_NOT_ACTIVE',
+            );
+          }
+        } else {
+          const recruiterParticipant = participantRows.find((p) => p.role === 'recruiter') ?? null;
+          if (
+            !recruiterParticipant ||
+            recruiterParticipant.deletedAt !== null ||
+            !activeKeys.has(`${conversation.companyId}:${recruiterParticipant.userId}`)
+          ) {
+            throw new AppError(RECRUITER_INACTIVE_NOTICE, 403, 'RECRUITER_NOT_ACTIVE');
+          }
+        }
+
         const now = new Date();
         const [inserted] = await tx
           .insert(messages)
@@ -788,24 +914,13 @@ conversationsRouter.post(
           .where(eq(users.id, senderId))
           .limit(1);
 
-        const [otherParticipant] = await tx
-          .select({ userId: conversationParticipants.userId })
-          .from(conversationParticipants)
-          .where(
-            and(
-              eq(conversationParticipants.conversationId, conversationId),
-              ne(conversationParticipants.userId, senderId),
-            ),
-          )
-          .limit(1);
-
         let createdNotification = null;
-        if (otherParticipant) {
+        if (recipientRow && recipientRow.deletedAt === null) {
           const preview = body.length > 100 ? `${body.slice(0, 97)}...` : body;
           const [notif] = await tx
             .insert(notifications)
             .values({
-              userId: otherParticipant.userId,
+              userId: recipientRow.userId,
               type: 'new_message',
               title: `New message from ${senderUser?.fullName ?? 'HireFlow user'}`,
               body: preview,
@@ -821,7 +936,7 @@ conversationsRouter.post(
             ...inserted,
             senderName: senderUser?.fullName ?? '',
           },
-          recipientUserId: otherParticipant?.userId ?? null,
+          recipientUserId: recipientRow?.userId ?? null,
           notification: createdNotification,
         };
       });
@@ -867,7 +982,7 @@ conversationsRouter.patch(
 
       const conversationId = idCheck.data;
       const userId = req.user!.userId;
-      await assertConversationAccess(conversationId, userId);
+      await assertConversationAccess(conversationId, req.user!);
 
       const db = getDb();
       const now = new Date();

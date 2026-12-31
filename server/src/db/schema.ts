@@ -377,7 +377,11 @@ export const conversations = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    uniqueIndex('conversations_type_pair_uidx').on(table.type, table.participantPairKey),
+    uniqueIndex('conversations_type_company_pair_uidx').on(
+      table.type,
+      table.companyId,
+      table.participantPairKey,
+    ),
     index('conversations_company_id_idx').on(table.companyId),
     index('conversations_last_message_idx').on(table.lastMessageAt),
   ],

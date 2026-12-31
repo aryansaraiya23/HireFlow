@@ -99,6 +99,13 @@
       "when": 1798457955153,
       "tag": "0013_candidate_resumes_immutable",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798709061537,
+      "tag": "0014_flat_titanium_man",
+      "breakpoints": true
     }
   ]
 }

@@ -1,10 +1,38 @@
 # HireFlow — Project Status
 
-**Current Milestone:** M11 — Resume Storage, Viewing & Profile Extraction  
-**Status:** M11 Complete & Accepted (Phases 1, 2, 3A, 3B & Hardening; Migrations `0012`–`0013` applied to production)  
-**Last Updated:** 2026-12-29
+**Current Milestone:** M11 + Post-M11 Messaging & Notification Security Fixes  
+**Status:** M11 Complete; Company-Scoped Messaging, Recruiter-Removal & Application-Notification Security Fixes Verified (Migration `0014` applied in production; application changes tested on `hireflow-test`, **not deployed** — deployment remains part of M14)  
+**Last Updated:** 2026-12-31
 
 ---
+
+## Completed Work (Company-Scoped Messaging, Recruiter-Removal & Application-Notification Security)
+- **Company-Scoped Conversation Uniqueness (Migration `0014_flat_titanium_man.sql`):**
+  - Replaced `conversations_type_pair_uidx (type, participant_pair_key)` with `conversations_type_company_pair_uidx (type, company_id, participant_pair_key)` in [`server/src/db/schema.ts`](server/src/db/schema.ts) and [`server/drizzle/0014_flat_titanium_man.sql`](server/drizzle/0014_flat_titanium_man.sql) — the only schema change (no `company_membership_periods` table added; older migrations untouched).
+  - Applies uniformly across `candidate_recruiter` and `recruiter_internal` threads: same recruiter + candidate + company reuses the existing conversation; contacting the same candidate from a different company creates a separate conversation without merging histories.
+  - Updated `POST /api/conversations` (`findExisting()` and unique-conflict `23505` retry) to filter by `(type, companyId, participantPairKey)`, reject cross-company application linking (`409 COMPANY_MISMATCH`), and block reuse of ambiguous conversations (`403` recruiter / `409` candidate).
+- **Recruiter Removal, Candidate Read-Only History & Re-Addition Behavior:**
+  - Added shared authorization helper [`server/src/utils/conversationAuth.ts`](server/src/utils/conversationAuth.ts) enforcing current `company_members.status = 'active'` and non-deleted users, plus cross-company ambiguity detection (`conversation_applications → applications → jobs.company_id <> conversations.company_id`).
+  - **`recruiter_internal`:** Requires active membership for sender and every intended recipient (re-verified inside the DB transaction before saving, creating notifications, or emitting `message:new` / `notification:new`; returns `403 RECIPIENT_NOT_ACTIVE` for inactive recipients). Removed recruiters cannot list, read, send, mark-read, join rooms, or appear in `company-colleagues`.
+  - **`candidate_recruiter`:** Removed/inactive recruiters (and recruiters on ambiguous threads) are blocked across list, previews, unread counts, read, send, mark-read, notifications, and Socket.IO room joins/events. Candidates retain full historical read-only access with sending disabled (`403 RECRUITER_NOT_ACTIVE` / `403 CONVERSATION_AMBIGUOUS`) and see `"This recruiter is no longer at this company."` (or the ambiguous read-only notice) in `MessagesPage.tsx`.
+  - Member removal (`DELETE /api/companies/:companyId/members/:memberId`) now calls `evictUserFromCompanyConversations(userId, companyId)` in [`server/src/socket.ts`](server/src/socket.ts), evicting removed recruiters from **both** `recruiter_internal` and `candidate_recruiter` rooms for that company.
+  - Re-adding a recruiter to the same company restores active access to their existing unambiguous conversations, including messages present from their absence.
+- **Application Notification Delivery & Historical Visibility:**
+  - Verified existing `POST /api/applications` and `PATCH /api/applications/:applicationId/withdraw` select only `company_members.status = 'active'` recruiters and emit `notification:new` solely to `user:<userId>` (no company-wide Socket.IO room exists); removed recruiters receive no new `application_update` rows or Socket.IO events.
+  - Added `getInaccessibleApplicationIdsForRecruiter()` in [`server/src/utils/conversationAuth.ts`](server/src/utils/conversationAuth.ts) (using reliable `applications.id → jobs.company_id` FK chain) and extended `buildAccessibleNotificationScope()` in [`server/src/routes/notifications.routes.ts`](server/src/routes/notifications.routes.ts) to enforce active company membership for **both** `new_message` and `application_update` notifications for recruiters.
+  - Consistently enforced across `GET /api/notifications` (list, previews, pagination, `unreadCount`), `PATCH /read-all`, `PATCH /:notificationId/read` (`403` for hidden), `DELETE /` (preserves hidden rows), and `DELETE /:notificationId` (`403` for hidden). Zero historical notifications are deleted or modified; candidate notifications and other active companies' notifications remain unaffected.
+- **Production Database Verification (`DATABASE_URL` — `neondb`):**
+  - Preflight confirmed `0014_flat_titanium_man` was the only pending migration (`14` rows applied, `0` duplicates on `(type, company_id, participant_pair_key)`, `0` cross-company contaminated conversations).
+  - Executed `npm.cmd run db:migrate` once (exit `0`).
+  - Post-migration read-only check confirmed `drizzle.__drizzle_migrations` progressed `14 → 15` (`id: 15`, `created_at: 1798709061537`), `conversations_type_pair_uidx` is absent, `conversations_type_company_pair_uidx` exists with `indisunique = true` and `indisvalid = true`, and row counts remain unchanged (`conversations: 4`, `messages: 6`, `notifications: 20`, `applications: 5`).
+- **Isolated Test-Branch Verification (`hireflow-test` — Never Production):**
+  - Applied only the two SQL statements from `0014_flat_titanium_man.sql` transactionally against the newly created `hireflow-test` branch (guarded by `assertTestDatabaseIsIsolated`; Drizzle journal intentionally left untouched at `0` rows). Verified `conversations_type_pair_uidx` absent and `conversations_type_company_pair_uidx` unique/valid.
+  - Full verification suite passed **`34/34` tests across `8/8` files**: `db_isolation_guard.test.ts` (5/5), `application_notification_membership.test.ts` (3/3), `m9_pipeline_audit.test.ts` (3/3), `jobs_applications.test.ts` (6/6), `m8_company_scoped_messaging.test.ts` (4/4), `m8_messaging_rest.test.ts` (5/5), `m8_socket.test.ts` (4/4), and `m10_5_job_lifecycle.test.ts` (4/4).
+  - Backend typecheck (`server` `tsc --noEmit`), frontend typecheck (`client` `tsc -b --noEmit`), and production build (`server` `tsc` + `client` `vite build`, `1681` modules) all passed (exit `0`).
+- **Limitations & Deployment Status:**
+  - *No membership-period history:* Authorization uses current `company_members.status = 'active'`; re-added recruiters regain access to existing company conversations and eligible historical `new_message` / `application_update` notifications from earlier membership periods (including messages sent during absence).
+  - *Other notification types / deleted-user join:* `job_invitation` and `system` notifications were left unchanged (out of scope); `POST /api/applications` and `PATCH /api/applications/:applicationId/withdraw` rely on hard-delete cascades removing `company_members` rather than explicitly joining `users` to check `deleted_at IS NULL`.
+  - *Status:* Migration `0014` is **applied in production**; application code changes are tested on `hireflow-test` but **not deployed**. Deployment remains part of **M14**.
 
 ## Completed Work (M11 — Resume Storage, Viewing & Profile Extraction)
 - **Phase 1 — Storage, Immutable Versioning & Migrations (`0012`, `0013`):**
@@ -165,7 +193,8 @@
 
 ## Pending Work
 - **Deferred M10 Scale Optimization:** HNSW top-K ANN retrieval (P3), candidate partial HNSW predicate updates (P4), and recall/latency benchmarking at scale.
-- **Remaining Milestones:** Calendar/interview reminders, secure PDF offer-letter generation + auto-closure on acceptance, and final deployment (including Vercel `/api/*` rewrite once Render backend exists).
+- **Deployment (M14):** Application code changes from the company-scoped messaging, recruiter-removal, and application-notification security fixes are tested on `hireflow-test` (with migration `0014` already applied in production) but **not yet deployed** — deployment remains part of M14 alongside Vercel `/api/*` rewrite configuration once the Render backend exists.
+- **Remaining Milestones:** Calendar/interview reminders, secure PDF offer-letter generation + auto-closure on acceptance, and final deployment (M14).
 
 ---
 

@@ -12,7 +12,7 @@ import {
 } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { evictUserFromCompanyInternalConversations } from '../socket.js';
+import { evictUserFromCompanyConversations } from '../socket.js';
 
 export const companiesRouter = Router();
 
@@ -866,7 +866,7 @@ companiesRouter.delete(
         return deleted;
       });
 
-      await evictUserFromCompanyInternalConversations(removedMember.userId, companyId);
+      await evictUserFromCompanyConversations(removedMember.userId, companyId);
 
       res.status(200).json({
         success: true,
